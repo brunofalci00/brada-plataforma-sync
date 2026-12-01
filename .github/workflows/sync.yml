@@ -98,6 +98,9 @@ jobs:
           PF_DB_PASSWORD: ${{ secrets.PF_DB_PASSWORD }}
           # Jornada e origem da visita leem o GA4 (564549121) pela conta dashboard-leitura desde o PR #49.
           COMUNIDADE_SA_JSON: ${{ secrets.COMUNIDADE_SA_JSON }}
+          # Anuncios da Meta (token ads_read de usuario do sistema, 01/12). Ausente = aba sai sem os anuncios.
+          META_ADS_READ_TOKEN: ${{ secrets.META_ADS_READ_TOKEN }}
+          META_AD_ACCOUNT_ID: ${{ secrets.META_AD_ACCOUNT_ID }}
         run: python sync_primeira_fila.py
 
       # Aba Comunidade: Firestore + Auth de brada-comunidade-c1ba5, conta dashboard-leitura (so leitura).
