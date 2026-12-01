@@ -18,6 +18,7 @@ import painel_filtros as fl
 import pf_cruzamentos
 import pf_produtor
 import pf_cupons
+import pf_meta_ads
 import web_visitas
 
 SECRETS_FILE = os.path.expanduser("~/.brada-secrets/automatize-primeira-fila-dados.env")
@@ -320,7 +321,7 @@ def por_semana(diario, hoje, colunas, n=10):
     return [[s.strftime("%d/%m"), *v] for s, v in cont.items()]
 
 
-def montar_painel(dados, agora, web=None):
+def montar_painel(dados, agora, web=None, meta=None):
     """Filtros no topo (periodo A/B, cidade, categoria, canal); anfitriao (Hunter) e demanda vivos;
     produtor (SALIC) e e-mail por copy; depois a foto de hoje (espacos, planos, totais)."""
     e, a, p, r = (dados[k] for k in ("espacos", "anfitrioes", "procura", "reservas"))
@@ -359,6 +360,8 @@ def montar_painel(dados, agora, web=None):
                                                     " (ou da captacao, se ainda nao abordado) · etapas = estado de hoje"),
                  fl.evolucao("Cliques nos espacos do guia no periodo A", fd, "cliques", "cidade", cidades[:6],
                              subtitulo="Por dia ou semana, empilhado pelas 6 cidades com mais volume"))
+    ml = pf_meta_ads.linhas(meta) if meta else []
+    pf_meta_ads.blocos(painel, ctl, ml)
     pl, resumo_produtor = pf_produtor.blocos(painel, ctl, dados)
     pf_cruzamentos.blocos(painel, fh, [c for c in canais if c != SEM_CONTATO] or canais[:1],
                           dados.get("oferta_local", []), (web or {}).get("consultas", []))
@@ -376,11 +379,16 @@ def montar_painel(dados, agora, web=None):
               "pf_anfitrioes": a["perfis"],
               "pf_jornada_visitas": _total(jl, BASE_JORNADA, "visitas"),
               "pf_jornada_pag_espaco": _total(jl, BASE_JORNADA, "pag_espaco"), **resumo_produtor}
+    if ml:
+        resumo.update(pf_meta_ads.resumo(ml))
     extras = []
     if web is not None:
         web_visitas.blocos(painel, ctl, "pf", web)
         extras = web_visitas.linhas_bases("pf", web)
-    return painel, resumo, [(BASE_HUNTER, hl), (BASE_DEMANDA, dl), (BASE_JORNADA, jl), (pf_produtor.BASE, pl)] + extras
+    bases = [(BASE_HUNTER, hl), (BASE_DEMANDA, dl), (BASE_JORNADA, jl), (pf_produtor.BASE, pl)]
+    if ml:
+        bases.append((pf_meta_ads.BASE, ml))
+    return painel, resumo, bases + extras
 
 
 def main():
@@ -399,7 +407,8 @@ def main():
     tabs = {"raw_primeira_fila_diario": (HEADER_DIARIO, dados["diario"])}
     sync.pii_guard(tabs)
     nomes = web_visitas.nomes_de_espaco(dados.get("espacos_nomes", []))
-    painel, resumo, bases = montar_painel(dados, now, web_visitas.coletar("pf", now.date(), nomes=nomes))
+    painel, resumo, bases = montar_painel(dados, now, web_visitas.coletar("pf", now.date(), nomes=nomes),
+                                          pf_meta_ads.coletar(now.date()))
 
     if args.dry_run:
         print("  resumo:", resumo)
