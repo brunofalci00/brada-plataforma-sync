@@ -17,6 +17,11 @@ import math
 import re
 import unicodedata
 
+# A cota de escrita do Sheets e 60 por minuto por conta; os passos do sync rodam em sequencia e a Visao Geral, a
+# ultima, estourava a cota em 30/11 e 03/12 (erro 429). A biblioteca do Google ja espera e tenta de novo com recuo
+# exponencial quando recebe 429 ou 5xx; 7 tentativas cobrem mais de um minuto de espera.
+RETENTATIVAS = 7
+
 LARGURA_COL = 100
 N_COLS = 12
 COLUNAS_ABA = 26  # a aba mantem A..Z; o painel ocupa so as N_COLS primeiras
@@ -587,7 +592,7 @@ ABA_RESUMO = "dados_resumo"
 def _linhas_resumo(svc, spreadsheet_id):
     try:
         resp = svc.spreadsheets().values().get(spreadsheetId=spreadsheet_id, range=f"'{ABA_RESUMO}'!A2:C",
-                                               valueRenderOption="UNFORMATTED_VALUE").execute()
+                                               valueRenderOption="UNFORMATTED_VALUE").execute(num_retries=RETENTATIVAS)
     except Exception as e:  # aba ainda nao existe na primeira rodada
         print(f"[resumo] sem leitura de {ABA_RESUMO}: {str(e)[:120]}")
         return []
@@ -631,10 +636,10 @@ def gravar_resumo(sh, svc, spreadsheet_id, valores, agora):
     # Linhas vazias no fim apagam chaves que sairam; o resumo nunca encolhe mais que 50 linhas por rodada.
     corpo += [["", "", ""]] * 50
     svc.spreadsheets().values().update(spreadsheetId=spreadsheet_id, range=f"'{ABA_RESUMO}'!A1",
-                                       valueInputOption="RAW", body={"values": corpo}).execute()
+                                       valueInputOption="RAW", body={"values": corpo}).execute(num_retries=RETENTATIVAS)
     if not ws.isSheetHidden:
         svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": [{"updateSheetProperties": {
-            "properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}}]}).execute()
+            "properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}}]}).execute(num_retries=RETENTATIVAS)
 
 
 class Painel:
@@ -750,7 +755,7 @@ class Painel:
         meta = svc.spreadsheets().get(
             spreadsheetId=spreadsheet_id,
             fields="sheets(properties(sheetId),charts(chartId),bandedRanges(bandedRangeId),conditionalFormats)",
-        ).execute()
+        ).execute(num_retries=RETENTATIVAS)
         existentes = {"charts": [], "bandas": [], "condicionais": 0}
         for s in meta.get("sheets", []):
             if s["properties"]["sheetId"] == ws.id:
@@ -760,13 +765,13 @@ class Painel:
 
         if dws.row_count < n_linhas_dados or dws.col_count < n_colunas_dados:
             dws.resize(rows=max(dws.row_count, n_linhas_dados), cols=max(dws.col_count, n_colunas_dados))
-        svc.spreadsheets().values().clear(spreadsheetId=spreadsheet_id, range=f"'{dws.title}'").execute()
+        svc.spreadsheets().values().clear(spreadsheetId=spreadsheet_id, range=f"'{dws.title}'").execute(num_retries=RETENTATIVAS)
         if valores:  # celula tipada: texto nunca vira formula; so Formula do codigo e avaliada
             svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": [{"updateCells": {
                 "start": {"sheetId": dws.id, "rowIndex": 0, "columnIndex": 0},
                 "rows": [{"values": [_valor_dados(v) for v in linha]} for linha in valores],
-                "fields": "userEnteredValue"}}]}).execute()
+                "fields": "userEnteredValue"}}]}).execute(num_retries=RETENTATIVAS)
         reqs = self.montar_requests(ws.id, dws.id, n_linhas, n_linhas_dados, existentes, itens, inicio, formatos,
                                     n_colunas_dados)
-        svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": reqs}).execute()
+        svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": reqs}).execute(num_retries=RETENTATIVAS)
         return ws

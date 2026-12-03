@@ -121,17 +121,17 @@ class Base:
             ws = sh.add_worksheet(title=self.aba, rows=len(linhas) + 10, cols=len(self.cabecalho))
         if ws.row_count < len(linhas) + 10 or ws.col_count < len(self.cabecalho):
             ws.resize(rows=max(ws.row_count, len(linhas) + 10), cols=max(ws.col_count, len(self.cabecalho)))
-        svc.spreadsheets().values().clear(spreadsheetId=spreadsheet_id, range=f"'{self.aba}'").execute()
+        svc.spreadsheets().values().clear(spreadsheetId=spreadsheet_id, range=f"'{self.aba}'").execute(num_retries=dp.RETENTATIVAS)
         svc.spreadsheets().values().update(spreadsheetId=spreadsheet_id, range=f"'{self.aba}'!A1",
                                            valueInputOption="RAW",
-                                           body={"values": [self.cabecalho] + linhas}).execute()
+                                           body={"values": [self.cabecalho] + linhas}).execute(num_retries=dp.RETENTATIVAS)
         svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": [
             {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 1, "startColumnIndex": 0,
                                       "endColumnIndex": 1},
                             "cell": {"userEnteredFormat": {"numberFormat": dp.FMT_DATA}},
                             "fields": "userEnteredFormat.numberFormat"}},
             {"updateSheetProperties": {"properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}}]}
-        ).execute()
+        ).execute(num_retries=dp.RETENTATIVAS)
 
 
 # ---------- controles ----------
