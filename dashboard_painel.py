@@ -536,6 +536,13 @@ class Controles(_Componente):
         linha = self.LINHA + 2  # 1-based, linha de baixo do par rotulo/valor
         return f"'{self.aba}'!${_letra(self._colunas()[chave])}${linha}"
 
+    def celulas_livres(self, sheet_id, pos):
+        """Celulas de valor dos filtros: ficam fora da protecao da aba."""
+        lin = pos[1] // ALTURA_LINHA + 1
+        cols = self._colunas()
+        return [{"sheetId": sheet_id, "startRowIndex": lin, "endRowIndex": lin + 1,
+                 "startColumnIndex": cols[c.chave], "endColumnIndex": cols[c.chave] + c.span} for c in self.campos]
+
     def requests(self, ctx, pos, r0):
         lin0 = pos[1] // ALTURA_LINHA
         if lin0 != self.LINHA:
@@ -571,6 +578,30 @@ class Controles(_Componente):
                                         "fields": "userEnteredValue,userEnteredFormat",
                                         "start": {"sheetId": pid, "rowIndex": lin0, "columnIndex": 0}}})
         return reqs
+
+
+PROTECAO = "painel-automatico"  # marca as protecoes que o sync cria e recria a cada rodada
+
+
+def conta_do_servico(svc):
+    """E-mail da conta de servico que publica (unica editora das faixas protegidas). None = nao protege."""
+    cred = getattr(getattr(svc, "_http", None), "credentials", None)
+    return getattr(cred, "service_account_email", None)
+
+
+def proteger(meta, sheet_id, conta, livres=()):
+    """Tranca a aba para quem e editor da planilha, menos as faixas `livres` (as celulas de periodo).
+
+    So a conta do sync (e o dono da planilha, que o Sheets nunca bloqueia) edita o resto: quem tem acesso de editor
+    muda o periodo sem conseguir apagar formula. Apaga antes a protecao da rodada anterior para nao acumular."""
+    reqs = [{"deleteProtectedRange": {"protectedRangeId": p["protectedRangeId"]}}
+            for s in meta.get("sheets", []) if s.get("properties", {}).get("sheetId") == sheet_id
+            for p in s.get("protectedRanges", []) if p.get("description") == PROTECAO]
+    faixa = {"range": {"sheetId": sheet_id}, "description": PROTECAO, "warningOnly": False,
+             "editors": {"users": [conta], "domainUsersCanEdit": False}}
+    if livres:
+        faixa["unprotectedRanges"] = list(livres)
+    return reqs + [{"addProtectedRange": {"protectedRange": faixa}}]
 
 
 def _valor_dados(v):
@@ -754,7 +785,8 @@ class Painel:
 
         meta = svc.spreadsheets().get(
             spreadsheetId=spreadsheet_id,
-            fields="sheets(properties(sheetId),charts(chartId),bandedRanges(bandedRangeId),conditionalFormats)",
+            fields="sheets(properties(sheetId),charts(chartId),bandedRanges(bandedRangeId),conditionalFormats,"
+                   "protectedRanges(protectedRangeId,description))",
         ).execute(num_retries=RETENTATIVAS)
         existentes = {"charts": [], "bandas": [], "condicionais": 0}
         for s in meta.get("sheets", []):
@@ -773,5 +805,10 @@ class Painel:
                 "fields": "userEnteredValue"}}]}).execute(num_retries=RETENTATIVAS)
         reqs = self.montar_requests(ws.id, dws.id, n_linhas, n_linhas_dados, existentes, itens, inicio, formatos,
                                     n_colunas_dados)
+        conta = conta_do_servico(svc)
+        if conta:
+            livres = [c.celulas_livres(ws.id, pos) for c, pos in itens if isinstance(c, Controles)]
+            reqs += proteger(meta, ws.id, conta, [r for grupo in livres for r in grupo])
+            reqs += proteger(meta, dws.id, conta)
         svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": reqs}).execute(num_retries=RETENTATIVAS)
         return ws

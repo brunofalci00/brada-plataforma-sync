@@ -132,6 +132,13 @@ class Base:
                             "fields": "userEnteredFormat.numberFormat"}},
             {"updateSheetProperties": {"properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}}]}
         ).execute(num_retries=dp.RETENTATIVAS)
+        conta = dp.conta_do_servico(svc)
+        if conta:  # base escondida: ninguem alem do sync edita (mudar uma linha mudaria o painel)
+            meta = svc.spreadsheets().get(spreadsheetId=spreadsheet_id,
+                                          fields="sheets(properties(sheetId),protectedRanges(protectedRangeId,description))"
+                                          ).execute(num_retries=dp.RETENTATIVAS)
+            svc.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={
+                "requests": dp.proteger(meta, ws.id, conta)}).execute(num_retries=dp.RETENTATIVAS)
 
 
 # ---------- controles ----------
