@@ -80,3 +80,8 @@ def test_sem_dados_nao_cria_bloco():
     painel = dp.Painel("Teste", "t", "s")
     po.blocos(painel, ctl, [], [])
     assert not painel.linhas
+
+
+def test_rotulos_passam_no_padrao_de_formula():
+    for rotulo in (po.SEM_UTM, po.CLIQUE_META, po.LINK_META):
+        assert fl.seguro(rotulo), rotulo
