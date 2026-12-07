@@ -19,6 +19,7 @@ import pf_cruzamentos
 import pf_produtor
 import pf_cupons
 import pf_meta_ads
+import pf_origem
 import web_visitas
 
 SECRETS_FILE = os.path.expanduser("~/.brada-secrets/automatize-primeira-fila-dados.env")
@@ -301,6 +302,7 @@ def coletar(conn):
     dados["oferta_local"] = cur.fetchall()
     dados.update(pf_produtor.coletar(cur))
     dados["cupons"] = pf_cupons.coletar(cur, BASE, {"teste": PERFIS_TESTE})
+    dados["origem"] = pf_origem.coletar(cur, BASE, {"teste": PERFIS_TESTE})
     cur.execute(BASE + "select name, concat_ws(' ', endereco, bairro, cidade) from espacos_reais where revisao_status = 'publicado'",
                 {"teste": PERFIS_TESTE})
     dados["espacos_nomes"] = cur.fetchall()
@@ -330,10 +332,12 @@ def montar_painel(dados, agora, web=None, meta=None):
     dl = linhas_demanda(dados.get("demanda_linhas", []))
     cidades = list(dict.fromkeys(BASE_HUNTER.opcoes(hl, "cidade") + BASE_DEMANDA.opcoes(dl, "cidade"))) or ["sem cidade"]
     canais = BASE_HUNTER.opcoes(hl, "canal") or [SEM_CONTATO]
+    ol = pf_origem.linhas(dados.get("origem", []))
     ctl = fl.controles(ABA, hoje, [fl.campo_lista("cidade", "Cidade", cidades, span=2),
                                    fl.campo_lista("categoria", "Categoria do espaco",
                                                   BASE_HUNTER.opcoes(hl, "categoria"), span=2),
-                                   fl.campo_lista("canal", "Canal", canais, todos=fl.TODOS)])
+                                   fl.campo_lista("canal", "Canal", canais, todos=fl.TODOS)]
+                       + ([pf_origem.campo(ol)] if ol else []))
     jl = linhas_jornada(dados.get("anfitriao_linhas", []), dados.get("demanda_linhas", []), web)
     fh, fd, fj = fl.Filtros(ctl, BASE_HUNTER), fl.Filtros(ctl, BASE_DEMANDA), fl.Filtros(ctl, BASE_JORNADA)
     painel = dp.Painel(ABA, "Primeira Fila · do espaco captado a reserva paga",
@@ -360,6 +364,7 @@ def montar_painel(dados, agora, web=None, meta=None):
                                                     " (ou da captacao, se ainda nao abordado) · etapas = estado de hoje"),
                  fl.evolucao("Cliques nos espacos do guia no periodo A", fd, "cliques", "cidade", cidades[:6],
                              subtitulo="Por dia ou semana, empilhado pelas 6 cidades com mais volume"))
+    pf_origem.blocos(painel, ctl, ol, dados.get("origem", []))
     ml = pf_meta_ads.linhas(meta) if meta else []
     pf_meta_ads.blocos(painel, ctl, ml)
     pl, resumo_produtor = pf_produtor.blocos(painel, ctl, dados)
@@ -388,6 +393,8 @@ def montar_painel(dados, agora, web=None, meta=None):
     bases = [(BASE_HUNTER, hl), (BASE_DEMANDA, dl), (BASE_JORNADA, jl), (pf_produtor.BASE, pl)]
     if ml:
         bases.append((pf_meta_ads.BASE, ml))
+    if ol:
+        bases.append((pf_origem.BASE, ol))
     return painel, resumo, bases + extras
 
 
