@@ -21,7 +21,7 @@ OCULTOS_NO_SITE = ["PF-2026-6227", "PF-2026-8680"]  # content/site.ts ocultarEsp
 META = {"meta", "facebook", "fb"}
 SEM_UTM = "Sem utm"
 CLIQUE_META = "Anuncio da Meta (clique)"
-LINK_META = "Link com utm da Meta (sem clique)"
+LINK_META = "Link do comercial (cupom LEAD sem clique)"  # utm meta sem fbclid: link do funil comercial (Gui, 07/12)
 
 # Usa as CTEs de sync_primeira_fila.BASE (perfis_reais e espacos_reais ja sem os perfis de teste).
 CONSULTA = f"""
