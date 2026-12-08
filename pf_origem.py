@@ -22,6 +22,9 @@ META = {"meta", "facebook", "fb"}
 SEM_UTM = "Sem utm"
 CLIQUE_META = "Anuncio da Meta (clique)"
 LINK_META = "Link do comercial (cupom LEAD sem clique)"  # utm meta sem fbclid: link do funil comercial (Gui, 07/12)
+# Pedro (08/12) achou que o filtro mexia nos cartoes do topo: o rotulo diz que vale so para os blocos de contas.
+ROTULO_FILTRO = "Origem (só blocos de contas)"
+AVISO_FILTRO = "o filtro Origem vale só para os blocos de contas de anfitrião, não para os cartões do topo"
 
 # Usa as CTEs de sync_primeira_fila.BASE (perfis_reais e espacos_reais ja sem os perfis de teste).
 CONSULTA = f"""
@@ -114,7 +117,7 @@ def coletar(cur, base_sql, params):
 
 
 def campo(linhas_base):
-    return fl.campo_lista("origem_conta", "Origem da conta", BASE.opcoes(linhas_base, "origem_conta") or [SEM_UTM], span=2)
+    return fl.campo_lista("origem_conta", ROTULO_FILTRO, BASE.opcoes(linhas_base, "origem_conta") or [SEM_UTM], span=2)
 
 
 def blocos(painel, ctl, linhas_base, consulta):

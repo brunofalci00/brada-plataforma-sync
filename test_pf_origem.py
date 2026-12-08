@@ -85,3 +85,9 @@ def test_sem_dados_nao_cria_bloco():
 def test_rotulos_passam_no_padrao_de_formula():
     for rotulo in (po.SEM_UTM, po.CLIQUE_META, po.LINK_META):
         assert fl.seguro(rotulo), rotulo
+
+
+def test_rotulo_do_filtro_avisa_que_vale_so_para_contas():
+    campo = po.campo([])
+    assert campo.rotulo == po.ROTULO_FILTRO
+    assert len(po.ROTULO_FILTRO) <= 30  # cabe nas 2 colunas do filtro
