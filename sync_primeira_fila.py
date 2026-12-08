@@ -46,6 +46,8 @@ PERFIS_TESTE = [
     "9a639948-96be-48fb-b0ad-1e3c3dbef83c",  # teste criado em 19/11 com 1 espaco no guia (auditoria de 24/11)
     "f1066b49-8d0c-412a-86d1-5027447e428d",  # "QA Teste Primeira Fila (nao reservar)": 2 espacos pausados, 2 reservas de teste (25/11)
     "4886145d-822c-4045-8145-a5a98387dbe0",  # conta de teste do Gui (campanha da Meta, 25/11): espaco PF-2026-2798 no guia
+    "6f1c2058-55cf-4709-8c5c-587c2bc89c72",  # teste do Gui pelo Google, link com fbclid de teste (08/12)
+    "f1433f67-e96a-43b2-8239-1ea2d17c0be3",  # teste do Gui por e-mail, link com fbclid de teste (08/12)
 ]
 
 
