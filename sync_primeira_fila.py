@@ -48,6 +48,9 @@ PERFIS_TESTE = [
     "4886145d-822c-4045-8145-a5a98387dbe0",  # conta de teste do Gui (campanha da Meta, 25/11): espaco PF-2026-2798 no guia
     "6f1c2058-55cf-4709-8c5c-587c2bc89c72",  # teste do Gui pelo Google, link com fbclid de teste (08/12)
     "f1433f67-e96a-43b2-8239-1ea2d17c0be3",  # teste do Gui por e-mail, link com fbclid de teste (08/12)
+    "e0eb9776-a377-48a0-a74a-8e76925df8e7",  # teste do Gui com o e-mail de marketing da Brada (08/12; Gui confirmou em 09/12)
+    "7a5b23b5-7fcb-493d-a02e-acbd313b25b2",  # teste2 do Gui, prova do token da Meta na Vercel (08/12)
+    "ed626625-1d1a-42c7-8ec1-686180e7682b",  # outra conta de teste do Gui (08/12)
 ]
 
 
