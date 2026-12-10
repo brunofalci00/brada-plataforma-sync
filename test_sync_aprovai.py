@@ -400,3 +400,14 @@ def test_so_anuncio_pago_entra_e_lead_id_da_brenda_nunca_aparece():
              "utm_campaign": "elaboracao", "utm_term": "lead-123"},
             {"subscriptionStatus": "active", "asaasCustomerId": "cus_2", "utm_source": "google_ads"}]
     assert assinantes_por_campanha(docs) == [("google_ads", "(sem campanha)", "(sem conjunto)", "(sem anuncio)", 1)]
+
+
+def test_conjunto_com_cara_de_lead_id_nao_vai_para_a_planilha():
+    """Revisao de seguranca (10/12): o lead_id da Brenda (utm_term) nao pode vazar mesmo em assinatura de anuncio."""
+    from sync_aprovai import assinantes_por_campanha
+    docs = [{"subscriptionStatus": "active", "asaasCustomerId": "cus_1", "utm_source": "meta",
+             "utm_medium": "paid_social", "utm_campaign": "aprovai", "utm_term": "3f2b6c1e-8a4d-4c2b-9e1f-0a1b2c3d4e5f"},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_2", "utm_source": "meta",
+             "utm_medium": "paid_social", "utm_campaign": "aprovai", "utm_term": "48213"}]
+    linhas = assinantes_por_campanha(docs)
+    assert linhas == [("Anuncio da Meta", "aprovai", "(oculto: parece id de lead)", "(sem anuncio)", 2)]

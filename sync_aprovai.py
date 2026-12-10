@@ -23,6 +23,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -305,12 +306,24 @@ def assinantes_por_origem(docs):
     return sorted(cont.items(), key=lambda x: (-x[1], x[0]))
 
 
+_PARECE_ID = re.compile(r"[0-9]+|[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}|[0-9a-f]{16,}",
+                        re.IGNORECASE)
+
+
+def _conjunto_publicavel(term):
+    """utm_term com cara de id (numero, uuid, hex longo) nao vai para a planilha: pode ser o lead_id da Brenda
+    mesmo numa assinatura de anuncio (documentos do mesmo pagante sao juntados). Nome de conjunto passa."""
+    if not term:
+        return "(sem conjunto)"
+    return "(oculto: parece id de lead)" if _PARECE_ID.fullmatch(term) else term
+
+
 def assinantes_por_campanha(docs):
     """[(origem, campanha, conjunto, anuncio, pagantes unicos)] so de quem veio de anuncio pago.
     Conjunto = utm_term e anuncio = utm_content (UTM do Gui, 10/12). So anuncio pago entra porque o link da
     Brenda usa o utm_term para o lead_id, que nao pode ir para a planilha."""
     cont = Counter((_origem_legivel(d), _utm(d, "utm_campaign") or "(sem campanha)",
-                    _utm(d, "utm_term") or "(sem conjunto)", _utm(d, "utm_content") or "(sem anuncio)")
+                    _conjunto_publicavel(_utm(d, "utm_term")), _utm(d, "utm_content") or "(sem anuncio)")
                    for d in assinaturas_reais(docs) if _e_anuncio_pago(d))
     return sorted(((*k, n) for k, n in cont.items()), key=lambda x: (-x[4], x[:4]))
 
