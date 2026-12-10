@@ -364,3 +364,39 @@ def test_dia_do_evento_e_pelo_horario_de_brasilia():
     assert dia_brasilia("") == "" and dia_brasilia(None) == ""
     rows = coletar_funil_rows(_db_de([{"type": "purchase_completed", "timestamp": "2026-11-23T01:30:00Z"}]))
     assert rows[0][0] == "2026-11-22" and rows[0][6] == 1
+
+
+def test_anuncio_da_meta_ganha_nome_legivel_na_origem():
+    """UTM do Gui (10/12): utm_source=meta & utm_medium=paid_social. Sem UTM e com fbclid o app grava meta_ads."""
+    from sync_aprovai import assinantes_por_origem
+    docs = [{"subscriptionStatus": "active", "asaasCustomerId": "cus_1", "utm_source": "meta",
+             "utm_medium": "paid_social"},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_2", "utm_source": "meta_ads"},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_3", "utm_source": "meta", "utm_medium": "organic"}]
+    assert dict(assinantes_por_origem(docs)) == {"Anuncio da Meta": 2, "meta": 1}
+
+
+def test_planos_por_campanha_abre_conjunto_e_anuncio_so_de_quem_tem_campanha():
+    from sync_aprovai import assinantes_por_campanha
+    docs = [{"subscriptionStatus": "active", "asaasCustomerId": "cus_1", "utm_source": "meta",
+             "utm_medium": "paid_social", "utm_campaign": "aprovai", "utm_term": "Publico frio",
+             "utm_content": "Video Vanessa"},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_2",
+             "attribution": {"utm_source": "meta", "utm_medium": "paid_social", "utm_campaign": "aprovai",
+                             "utm_term": "Publico frio", "utm_content": "Video Vanessa"}},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_3", "utm_source": "meta",
+             "utm_medium": "paid_social", "utm_campaign": "aprovai"},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_4", "utm_source": "ref:aprovai.brada.social"},
+            {"subscriptionStatus": "canceled", "asaasCustomerId": "cus_5", "utm_campaign": "aprovai"}]
+    assert assinantes_por_campanha(docs) == [
+        ("Anuncio da Meta", "aprovai", "Publico frio", "Video Vanessa", 2),
+        ("Anuncio da Meta", "aprovai", "(sem conjunto)", "(sem anuncio)", 1)]
+
+
+def test_so_anuncio_pago_entra_e_lead_id_da_brenda_nunca_aparece():
+    """O link da Brenda (SDR da Elaboracao) usa utm_term para o lead_id: nao e conjunto e nao pode ir para a planilha."""
+    from sync_aprovai import assinantes_por_campanha
+    docs = [{"subscriptionStatus": "active", "asaasCustomerId": "cus_1", "utm_source": "email",
+             "utm_campaign": "elaboracao", "utm_term": "lead-123"},
+            {"subscriptionStatus": "active", "asaasCustomerId": "cus_2", "utm_source": "google_ads"}]
+    assert assinantes_por_campanha(docs) == [("google_ads", "(sem campanha)", "(sem conjunto)", "(sem anuncio)", 1)]

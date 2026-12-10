@@ -235,7 +235,8 @@ def coletar_pre_approvals(db):
     # nunca conta, tenha ou nao data.
     docs = [d for d in (x.to_dict() for x in db.collection("payment_pre_approvals").stream())
             if not is_teste_ou_staff(d)]
-    return dict(resumo_pre_approvals(docs), lead_ids=leads_que_assinaram(docs), origens=assinantes_por_origem(docs))
+    return dict(resumo_pre_approvals(docs), lead_ids=leads_que_assinaram(docs), origens=assinantes_por_origem(docs),
+                campanhas=assinantes_por_campanha(docs))
 
 
 def _assinatura_real(d):
@@ -279,12 +280,39 @@ def leads_que_assinaram(docs):
     return frozenset(_utm(d, "utm_term") for d in docs if _assinatura_real(d) and _utm(d, "utm_term"))
 
 
+FONTES_META = ("meta", "facebook", "instagram", "fb", "ig")
+MEIOS_PAGOS = ("paid_social", "cpc", "paid", "ads", "paid_ads")
+
+
+def _e_anuncio_pago(d):
+    """Veio de anuncio pago: utm_medium pago, ou so o clique (fbclid/gclid/ttclid), que o app grava como `*_ads`."""
+    fonte, meio = _utm(d, "utm_source").lower(), _utm(d, "utm_medium").lower()
+    return meio in MEIOS_PAGOS or fonte.endswith("_ads")
+
+
+def _origem_legivel(d):
+    fonte = _utm(d, "utm_source")
+    if fonte.lower() == "meta_ads" or (fonte.lower() in FONTES_META and _e_anuncio_pago(d)):
+        return "Anuncio da Meta"
+    if fonte.startswith("ref:"):
+        return f"link vindo de {fonte[4:]}"
+    return fonte or "Antes do rastreio (ate 23/11)"
+
+
 def assinantes_por_origem(docs):
-    """[(utm_source, pagantes unicos)] — origem gravada pelo site desde 23/11."""
-    def legivel(o):
-        return f"link vindo de {o[4:]}" if o.startswith("ref:") else (o or "Antes do rastreio (ate 23/11)")
-    cont = Counter(legivel(_utm(d, "utm_source")) for d in assinaturas_reais(docs))
+    """[(origem, pagantes unicos)] — origem gravada pelo site desde 23/11."""
+    cont = Counter(_origem_legivel(d) for d in assinaturas_reais(docs))
     return sorted(cont.items(), key=lambda x: (-x[1], x[0]))
+
+
+def assinantes_por_campanha(docs):
+    """[(origem, campanha, conjunto, anuncio, pagantes unicos)] so de quem veio de anuncio pago.
+    Conjunto = utm_term e anuncio = utm_content (UTM do Gui, 10/12). So anuncio pago entra porque o link da
+    Brenda usa o utm_term para o lead_id, que nao pode ir para a planilha."""
+    cont = Counter((_origem_legivel(d), _utm(d, "utm_campaign") or "(sem campanha)",
+                    _utm(d, "utm_term") or "(sem conjunto)", _utm(d, "utm_content") or "(sem anuncio)")
+                   for d in assinaturas_reais(docs) if _e_anuncio_pago(d))
+    return sorted(((*k, n) for k, n in cont.items()), key=lambda x: (-x[4], x[:4]))
 
 
 def resumo_pre_approvals(docs):
@@ -512,7 +540,7 @@ def montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, env
     fs = fl.Filtros(ctl, BASE_SITE)
     p = dp.Painel(ABA, "AprovAI · do visitante ao assinante pagante",
                   f"Atualizado {agora.strftime('%d/%m/%Y %H:%M')} · Asaas + Firestore do app + Google Analytics"
-                  " · anuncios e custo por assinante entram quando houver acesso ao Meta Ads e UTM no site"
+                  " · custo por assinante entra quando houver acesso a conta de anuncios"
                   " · mude as células claras abaixo")
     p.linha(ctl)
     p.linha(dp.Cartao("Assinantes pagando (Asaas, hoje)", resumo["assinantes_reais_ativos"]),
@@ -533,6 +561,11 @@ def montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, env
                       [[o, n] for o, n in pre_approvals.get("origens", [])]
                       + [["Dos quais vieram de um disparo da Brenda (medido desde 23/11)", brenda]],
                       formatos=[None, dp.FMT_INT], spans=[9, 3]))
+    campanhas = [list(c) for c in pre_approvals.get("campanhas", [])] or [
+        ["Nenhum plano vindo de anuncio ainda", "", "", "", 0]]
+    p.linha(dp.Tabela("Planos vindos de anuncio, por campanha (hoje)",
+                      ["Origem", "Campanha", "Conjunto (utm_term)", "Anuncio (utm_content)", "Planos"],
+                      campanhas, formatos=[None, None, None, None, dp.FMT_INT], spans=[2, 2, 3, 3, 2]))
     aviso_site = ("Contagem do proprio site · visitas = pessoas, cada uma no dia da 1a visita (horario de Brasilia)"
                   " · 'Clicaram em comprar' = botao Garantir Meu Acesso, que leva ao checkout (login e 'Ja tenho uma"
                   " conta' ficam fora) · o Google Analytics, mais abaixo, conta sessoes desde 16/11")
@@ -616,7 +649,9 @@ def main():
     if leads_elab is not None:
         tabs["raw_elaboracao_assinantes"] = (["lead_id_hash"], [[sync.hash_id(lid)] for lid, l in leads_elab.items()
                                                                   if l.get("assinou")])
-    sync.pii_guard(dict(tabs, origens_assinantes=(["origem", "n"], [list(o) for o in pre_approvals["origens"]])))
+    sync.pii_guard(dict(tabs, origens_assinantes=(["origem", "n"], [list(o) for o in pre_approvals["origens"]]),
+                       campanhas_assinantes=(["origem", "campanha", "conjunto", "anuncio", "n"],
+                                             [list(c) for c in pre_approvals["campanhas"]])))
     print("pii_guard: OK (zero hits)")
     painel, resumo_kpi, bases = montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, envios_elab, now,
                                               web_visitas.coletar("aprovai", now.date()), assinaturas)
