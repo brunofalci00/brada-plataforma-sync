@@ -647,6 +647,7 @@ def chaves_velhas(svc, spreadsheet_id, hoje, usadas=None):
 CHAVES_APOSENTADAS = {
     "elaboracao_cadastros",  # trocada em 23/11
     "incentivador_cards",    # era "abriram a agenda", nao cards; virou incentivador_agenda em 27/11
+    "incentivador_agenda",   # juntava clique do robo e visita; virou o funil da agenda em 11/12
 }
 
 
