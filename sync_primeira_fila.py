@@ -54,10 +54,12 @@ PERFIS_TESTE = [
 ]
 
 
-# CTEs reutilizadas: o que e real = fora da lista de teste.
+# CTEs reutilizadas: o que e real = fora da lista de teste. `no_guia` = espacos que o site mostra no guia hoje, pelo
+# criterio unico de pf_origem.GUIA (a aba inteira usa o mesmo). Parametros: PARAMS.
 BASE = """
     with teste as (select unnest(%(teste)s::uuid[]) id),
     espacos_reais as (select * from dados.espacos where owner_id not in (select id from teste)),
+    no_guia as (select e.* from espacos_reais e where """ + pf_origem.GUIA + """),
     perfis_reais as (select * from dados.perfis where id not in (select id from teste)),
     reservas_reais as (
         select r.* from dados.reservas r join espacos_reais e on e.id = r.venue_id
@@ -68,24 +70,30 @@ BASE = """
         select c.* from dados.chat_conversas c join espacos_reais e on e.id = c.venue_id
         where c.guest_id is null or c.guest_id not in (select id from teste))
 """
+PARAMS = {"teste": PERFIS_TESTE, "ocultos": pf_origem.OCULTOS_NO_SITE}
 
 # Cada consulta devolve UMA linha com os numeros do bloco. Ordem das colunas = chaves.
 CONSULTAS = {
+    # Em revisao = fora do guia e ainda na checagem ou esperando aprovacao; o resto fora do guia e sem foto, pausado,
+    # oculto ou de dono bloqueado. As tres fatias nao se cruzam.
     "espacos": ("""
         select count(*),
-               count(*) filter (where revisao_status = 'publicado' and not coalesce(pausado, false)
-                                and not coalesce(revisao_oculto, false)),
-               count(*) filter (where revisao_status is distinct from 'publicado')
+               (select count(*) from no_guia),
+               count(*) filter (where id not in (select id from no_guia)
+                                and (revisao_status is distinct from 'publicado' or aprovacao = 'pendente'))
         from espacos_reais""",
         ["cadastrados", "no_ar", "em_revisao"]),
+    # Anfitriao = conta com pelo menos 1 espaco (decisao do Bruno, 11/12); planos contados so entre eles.
     "anfitrioes": ("""
-        select count(*),
-               count(*) filter (where plano = 'rede'),
-               count(*) filter (where plano = 'basico'),
+        select count(*) filter (where com_espaco),
+               count(*) filter (where com_espaco and plano = 'rede'),
+               count(*) filter (where com_espaco and plano = 'basico'),
                (select count(*) from dados.contas_recebimento where status = 'ativa'
-                and owner_id not in (select id from teste))
-        from perfis_reais""",
-        ["perfis", "plano_rede", "plano_basico", "contas_recebimento"]),
+                and owner_id not in (select id from teste)),
+               count(*)
+        from (select p.plano, exists (select 1 from espacos_reais e where e.owner_id = p.id) com_espaco
+                from perfis_reais p) p""",
+        ["com_espaco", "plano_rede", "plano_basico", "contas_recebimento", "contas"]),
     "procura": ("""
         select (select count(*) from cliques_reais),
                (select count(*) from cliques_reais where (clicked_at at time zone 'America/Sao_Paulo')::date
@@ -155,13 +163,12 @@ CONSULTA_DEMANDA = BASE + f"""
       join espacos_reais e on e.id = r.venue_id
       where r.pagamento_status = 'pago' and r.status <> 'cancelada' and r.pago_em is not null"""
 
-# Lado anfitriao da jornada: perfil criado, espaco cadastrado e espaco no guia (estado de hoje, na data do cadastro).
+# Lado anfitriao da jornada: conta criada, espaco cadastrado e espaco no guia (estado de hoje, na data do cadastro).
 CONSULTA_ANFITRIAO = BASE + f"""
-    select (created_at at time zone '{TZ}')::date, null, 'perfis' from perfis_reais
+    select (created_at at time zone '{TZ}')::date, null, 'contas' from perfis_reais
     union all select (min(created_at) at time zone '{TZ}')::date, min(cidade), 'espacos' from espacos_reais
       group by owner_id
-    union all select (min(created_at) at time zone '{TZ}')::date, min(cidade), 'no_guia' from espacos_reais
-      where revisao_status = 'publicado' and not coalesce(pausado, false) and not coalesce(revisao_oculto, false)
+    union all select (min(created_at) at time zone '{TZ}')::date, min(cidade), 'no_guia' from no_guia
       group by owner_id"""
 
 ABA = "Primeira Fila"
@@ -180,11 +187,11 @@ FUNIL_DEMANDA = [("Cliques nos espacos do guia", "cliques"), ("Conversas no chat
 # Jornada ponta a ponta: visitas e paginas vem do GA4 (sem cidade), o resto do banco.
 BASE_JORNADA = fl.Base("base_pf_jornada", [("cidade", "Cidade", fl.TODAS)], [
     ("visitas", "Visitas ao site"), ("pag_espaco", "Sessoes em pagina de espaco"),
-    ("pag_cadastro", "Sessoes no criar conta"), ("perfis", "Perfis de anfitriao"),
+    ("pag_cadastro", "Sessoes no criar conta"), ("contas", "Contas criadas"),
     ("espacos", "Anfitrioes com espaco"), ("no_guia", "Anfitrioes no guia hoje"), ("cliques", "Cliques nos espacos"),
     ("conversas", "Conversas"), ("pedidos", "Pedidos de reserva"), ("pagas", "Reservas pagas")])
 JORNADA_ANFITRIAO = [("Visitas ao site", "visitas"), ("Viram pagina de espaco", "pag_espaco"),
-                     ("Abriram o criar conta", "pag_cadastro"), ("Perfis de anfitriao", "perfis"),
+                     ("Abriram o criar conta", "pag_cadastro"), ("Contas criadas", "contas"),
                      ("Cadastraram um espaco", "espacos"), ("Tem espaco no guia hoje", "no_guia")]
 JORNADA_PRODUTOR = [("Visitas ao site", "visitas"), ("Viram pagina de espaco", "pag_espaco"),
                     ("Conversas no chat", "conversas"),
@@ -293,23 +300,23 @@ def coletar(conn):
     cur = conn.cursor()
     dados = {}
     for bloco, (sql, chaves) in CONSULTAS.items():
-        cur.execute(BASE + sql, {"teste": PERFIS_TESTE})
+        cur.execute(BASE + sql, PARAMS)
         dados[bloco] = dict(zip(chaves, (_num(v) for v in cur.fetchone())))
-    cur.execute(CONSULTA_DIARIO, {"teste": PERFIS_TESTE})
+    cur.execute(CONSULTA_DIARIO, PARAMS)
     dados["diario"] = [[d.isoformat(), *row] for d, *row in cur.fetchall()]
     cur.execute(CONSULTA_HUNTER)
     dados["hunter_linhas"] = cur.fetchall()
-    cur.execute(CONSULTA_DEMANDA, {"teste": PERFIS_TESTE})
+    cur.execute(CONSULTA_DEMANDA, PARAMS)
     dados["demanda_linhas"] = cur.fetchall()
-    cur.execute(CONSULTA_ANFITRIAO, {"teste": PERFIS_TESTE})
+    cur.execute(CONSULTA_ANFITRIAO, PARAMS)
     dados["anfitriao_linhas"] = cur.fetchall()
-    cur.execute(BASE + pf_cruzamentos.CONSULTA_OFERTA, {"teste": PERFIS_TESTE})
+    cur.execute(BASE + pf_cruzamentos.CONSULTA_OFERTA, PARAMS)
     dados["oferta_local"] = cur.fetchall()
     dados.update(pf_produtor.coletar(cur))
-    dados["cupons"] = pf_cupons.coletar(cur, BASE, {"teste": PERFIS_TESTE})
-    dados["origem"] = pf_origem.coletar(cur, BASE, {"teste": PERFIS_TESTE})
+    dados["cupons"] = pf_cupons.coletar(cur, BASE, PARAMS)
+    dados["origem"] = pf_origem.coletar(cur, BASE, PARAMS)
     cur.execute(BASE + "select name, concat_ws(' ', endereco, bairro, cidade) from espacos_reais where revisao_status = 'publicado'",
-                {"teste": PERFIS_TESTE})
+                PARAMS)
     dados["espacos_nomes"] = cur.fetchall()
     return dados
 
@@ -354,7 +361,7 @@ def montar_painel(dados, agora, web=None, meta=None):
                  fl.CartaoVivo("Cliques nos espacos", fd.soma_p("cliques", "A"), fd.soma_p("cliques", "B")),
                  fl.CartaoVivo("Espacos prospectados", fh.soma_p("captados", "A"), fh.soma_p("captados", "B")),
                  fl.CartaoVivo("Reservas pagas", fd.soma_p("pagas", "A"), fd.soma_p("pagas", "B")))
-    painel.linha(dp.Cartao("Espacos no ar (hoje)", e["no_ar"]), dp.Cartao("Anfitrioes (hoje)", a["perfis"]),
+    painel.linha(dp.Cartao("Espacos no ar (hoje)", e["no_ar"]), dp.Cartao("Anfitrioes com espaco (hoje)", a["com_espaco"]),
                  dp.Cartao("Reservas pagas (desde o lancamento)", r["pagas"]),
                  dp.Cartao("Valor pago (desde o lancamento)", r["valor_pago"], dp.FMT_BRL))
     painel.linha(fl.FunilVivo("Quem quer anunciar (anfitriao): do criar conta ao guia (periodo A)", fj,
@@ -371,22 +378,23 @@ def montar_painel(dados, agora, web=None, meta=None):
                              subtitulo="Por dia ou semana, empilhado pelas 6 cidades com mais volume"))
     pf_origem.blocos(painel, ctl, ol, dados.get("origem", []))
     ml = pf_meta_ads.linhas(meta) if meta else []
-    pf_meta_ads.blocos(painel, ctl, ml)
+    pf_meta_ads.blocos(painel, ctl, ml, pf_origem.cartao_clique(ctl) if ol else None)
     pl, resumo_produtor = pf_produtor.blocos(painel, ctl, dados)
     pf_cruzamentos.blocos(painel, fh, [c for c in canais if c != SEM_CONTATO] or canais[:1],
                           dados.get("oferta_local", []), (web or {}).get("consultas", []))
     pf_cupons.blocos(painel, dados.get("cupons", []), hoje)
     painel.linha(dp.Rosca("Espacos cadastrados (foto de hoje)", [
-                     ("No ar", e["no_ar"]), ("Em revisao", e["em_revisao"]),
-                     ("Pausados ou ocultos", e["cadastrados"] - e["no_ar"] - e["em_revisao"])]),
-                 dp.Rosca("Anfitrioes por plano (foto de hoje)", [
+                     ("No guia", e["no_ar"]), ("Em revisao", e["em_revisao"]),
+                     ("Fora do guia", e["cadastrados"] - e["no_ar"] - e["em_revisao"])],
+                          subtitulo="Fora do guia = sem foto, pausado, oculto ou dono bloqueado"),
+                 dp.Rosca("Anfitrioes com espaco por plano (foto de hoje)", [
                      ("Rede", a["plano_rede"]), ("Basico", a["plano_basico"]),
-                     ("Sem plano", a["perfis"] - a["plano_rede"] - a["plano_basico"])]))
+                     ("Sem plano", a["com_espaco"] - a["plano_rede"] - a["plano_basico"])]))
     resumo = {"pf_espacos_no_ar": e["no_ar"], "pf_cliques_30d": p["cliques_30d"],
               "pf_conversas_30d": p.get("conversas_30d", 0), "pf_cliques_total": p["cliques_total"],
               "pf_pedidos": p["pedidos_reserva"], "pf_reservas_pagas": r["pagas"], "pf_valor_pago": r["valor_pago"],
               "pf_comissao_mes": r["comissao_mes"],
-              "pf_anfitrioes": a["perfis"],
+              "pf_anfitrioes": a["com_espaco"], "pf_contas": a.get("contas", 0),
               "pf_jornada_visitas": _total(jl, BASE_JORNADA, "visitas"),
               "pf_jornada_pag_espaco": _total(jl, BASE_JORNADA, "pag_espaco"), **resumo_produtor}
     if ml:

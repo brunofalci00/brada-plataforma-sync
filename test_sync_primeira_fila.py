@@ -10,7 +10,7 @@ AGORA = datetime.datetime(2026, 11, 12, 10, 0)
 def _dados(abordados=4, cadastraram=1, diario=None):
     return {
         "espacos": {"cadastrados": 28, "no_ar": 22, "em_revisao": 1},
-        "anfitrioes": {"perfis": 40, "plano_rede": 22, "plano_basico": 18, "contas_recebimento": 16},
+        "anfitrioes": {"com_espaco": 30, "plano_rede": 18, "plano_basico": 10, "contas_recebimento": 16, "contas": 40},
         "procura": {"cliques_total": 702, "cliques_30d": 629, "conversas": 4, "pedidos_reserva": 11},
         "reservas": {"pagas": 0, "valor_pago": 0.0, "comissao": 0.0, "canceladas_expiradas": 4, "comissao_mes": 0.0},
         "hunter": {"captados": 154, "abordados": abordados, "responderam": 2, "cadastraram": cadastraram},
@@ -53,7 +53,27 @@ def test_funis_vivos_e_bases_no_retorno():
 def test_rosca_de_espacos_reparte_o_total():
     painel, _, _ = pf.montar_painel(_dados(), AGORA)
     fatias = dict(_componente(painel, "Espacos cadastrados (foto de hoje)").fatias)
-    assert sum(fatias.values()) == 28 and fatias["Pausados ou ocultos"] == 5
+    assert sum(fatias.values()) == 28 and fatias["Fora do guia"] == 5 and fatias["No guia"] == 22
+
+
+def test_anfitriao_e_dono_com_espaco():
+    painel, resumo, _ = pf.montar_painel(_dados(), AGORA)
+    assert _componente(painel, "Anfitrioes com espaco (hoje)").valor == 30
+    assert resumo["pf_anfitrioes"] == 30 and resumo["pf_contas"] == 40
+    fatias = dict(_componente(painel, "Anfitrioes com espaco por plano (foto de hoje)").fatias)
+    assert sum(fatias.values()) == 30 and fatias["Sem plano"] == 2
+    titulos = [getattr(c, "titulo", "") for linha in painel.linhas for c in linha]
+    assert "Anfitrioes (hoje)" not in titulos
+
+
+def test_no_guia_e_um_criterio_so_na_aba():
+    import pf_cruzamentos
+    import pf_origem
+    assert "no_guia as" in pf.BASE and pf_origem.GUIA in pf.BASE
+    assert pf.PARAMS["ocultos"] == pf_origem.OCULTOS_NO_SITE and pf.PARAMS["teste"] == pf.PERFIS_TESTE
+    assert "from no_guia" in pf.CONSULTAS["espacos"][0]
+    assert "from no_guia" in pf.CONSULTA_ANFITRIAO and "from no_guia" in pf_cruzamentos.CONSULTA_OFERTA
+    assert "revisao_status = 'publicado' and not" not in pf.CONSULTA_ANFITRIAO
 
 
 def test_por_semana_soma_colunas_pedidas():
@@ -76,12 +96,12 @@ def test_linhas_jornada_junta_ga4_e_banco_no_mesmo_dia():
     d = datetime.date(2026, 11, 17)
     web = {"ga": [(d, "Direto", [5, 2, 3]), (d, "Google organico", [2, 1, 1])],
            "paginas": [(d, "/espacos/PF-1", 3), (d, "/conta?aba=criar", 1), (d, "/", 9)]}
-    linhas = pf.linhas_jornada([(d, None, "perfis"), (d, "Sao Paulo", "espacos")], [(d, "Sao Paulo", "cliques")], web)
+    linhas = pf.linhas_jornada([(d, None, "contas"), (d, "Sao Paulo", "espacos")], [(d, "Sao Paulo", "cliques")], web)
     cab = pf.BASE_JORNADA.cabecalho
     sem = next(l for l in linhas if l[1] == "sem cidade")
     sp = next(l for l in linhas if l[1] == "Sao Paulo")
     assert sem[cab.index("Visitas ao site")] == 7
     assert sem[cab.index("Sessoes em pagina de espaco")] == 3
     assert sem[cab.index("Sessoes no criar conta")] == 1
-    assert sem[cab.index("Perfis de anfitriao")] == 1
+    assert sem[cab.index("Contas criadas")] == 1
     assert sp[cab.index("Anfitrioes com espaco")] == 1 and sp[cab.index("Cliques nos espacos")] == 1

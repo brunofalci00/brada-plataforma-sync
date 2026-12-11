@@ -12,9 +12,9 @@ LOCAIS_COM_DEMANDA = ["Tijuca", "Barra da Tijuca", "Zona Sul", "Zona Norte", "Pi
 APELIDOS = {"rio de janeiro": ["rj", "rio"], "sao paulo": ["sp"], "belo horizonte": ["bh"]}
 MIN_LINHAS = 1
 
+# Oferta = espacos no guia hoje (CTE no_guia da BASE do sync, criterio do site).
 CONSULTA_OFERTA = """
-    select coalesce(cidade, ''), coalesce(bairro, ''), count(*) from espacos_reais
-    where revisao_status = 'publicado' and not coalesce(pausado, false) and not coalesce(revisao_oculto, false)
+    select coalesce(cidade, ''), coalesce(bairro, ''), count(*) from no_guia
     group by 1, 2"""
 
 

@@ -8,17 +8,39 @@ D = datetime.date(2026, 12, 4)
 
 
 def reg(dia=D, src="meta", clique=False, email=True, conta="abcd1234", espacos=1, fotos=1, preco=1, agenda=1,
-        doc=True, receb=True, guia=1, pedidos=0, protocolos="PF-2026-0001"):
-    return (dia, src, clique, email, conta, espacos, fotos, preco, agenda, doc, receb, guia, pedidos, protocolos)
+        doc=True, receb=True, guia=1, pedidos=0, protocolos="PF-2026-0001", medium="cpc", anfitriao=True,
+        hospede=False, reservou=False, hunter=False):
+    return (dia, src, medium, clique, email, conta, espacos, fotos, preco, agenda, doc, receb, guia, pedidos, protocolos,
+            anfitriao, hospede, reservou, hunter)
 
 
 def test_origem_separa_clique_no_anuncio_do_link_com_utm():
     assert po.origem("meta", True) == po.CLIQUE_META
-    assert po.origem("Facebook", False) == po.LINK_META
+    assert po.origem("Facebook", False) == po.LINK_COMERCIAL
     assert po.origem(None, True) == po.CLIQUE_META
     assert po.origem("", False) == po.SEM_UTM
     assert po.origem("ig", True) == "Instagram"
     assert po.origem("whatsapp", False) == "WhatsApp"
+
+
+def test_utm_comercial_e_link_lead_viram_um_rotulo_so():
+    assert po.origem("comercial", False, "whatsapp") == po.LINK_COMERCIAL
+    assert po.origem("meta", False, "cpc") == po.LINK_COMERCIAL
+
+
+def test_disparo_do_hunter_tem_rotulo_proprio_por_canal():
+    assert po.origem("whatsapp", False, "disparo") == po.HUNTER_WHATSAPP == "Hunter (WhatsApp)"
+    assert po.origem("email", False, "Disparo") == po.HUNTER_EMAIL == "Hunter (e-mail)"
+    assert po.origem("whatsapp", False, "social") == "WhatsApp"
+
+
+def test_tipo_de_conta_anfitriao_exige_espaco():
+    assert po.tipo_conta(2, True, True, True) == "espaco"
+    assert po.tipo_conta(0, True, False, False) == "iniciou"
+    assert po.tipo_conta(0, False, False, False) == "iniciou"  # conta Google sem aceite gravado: entrou por /conta
+    assert po.tipo_conta(0, True, True, False) == "iniciou"  # aceitou os dois termos e nao reservou
+    assert po.tipo_conta(0, False, True, False) == "so_reserva"
+    assert po.tipo_conta(0, True, False, True) == "so_reserva"  # reservou e nao tem espaco
 
 
 def test_origem_desconhecida_nao_quebra_formula():
@@ -46,10 +68,23 @@ def test_linhas_somam_por_dia_e_origem():
     linhas = po.linhas(consulta)
     cab = po.BASE.cabecalho
     por = {l[cab.index("Origem")]: l for l in linhas}
-    assert set(por) == {po.CLIQUE_META, po.LINK_META, po.SEM_UTM}
-    assert por[po.LINK_META][cab.index("Os 8 passos")] == 0
+    assert set(por) == {po.CLIQUE_META, po.LINK_COMERCIAL, po.SEM_UTM}
+    assert por[po.LINK_COMERCIAL][cab.index("Os 8 passos")] == 0
     assert por[po.CLIQUE_META][cab.index("Os 8 passos")] == 1
     assert por[po.SEM_UTM][cab.index("Espaco cadastrado")] == 0
+
+
+def test_linhas_separam_tipo_de_conta_hunter_e_clique():
+    sem = dict(espacos=0, fotos=0, preco=0, agenda=0, guia=0, doc=False, receb=False)
+    consulta = [reg(conta="a", hunter=True), reg(conta="b", **sem), reg(conta="c", anfitriao=False, hospede=True, **sem),
+                reg(conta="d", src=None, clique=True, **sem), reg(conta="e", src="ig", clique=True, **sem)]
+    linhas = po.linhas(consulta)
+    cab = po.BASE.cabecalho
+    total = {c: sum(l[cab.index(c)] for l in linhas) for c in cab[2:]}
+    assert total["Contas criadas"] == 5
+    assert total["Espaco cadastrado"] == 1 and total[po.ROTULO_INICIOU] == 3 and total[po.ROTULO_SO_RESERVA] == 1
+    assert total[po.ROTULO_HUNTER] == 1
+    assert total[po.ROTULO_CLIQUE] == 1  # link da bio do Instagram tambem leva fbclid: nao e clique no anuncio
 
 
 def test_lista_so_contas_com_utm_mais_nova_primeiro_e_sem_pii():
@@ -73,6 +108,24 @@ def test_blocos_entram_na_aba_com_o_campo_de_origem():
     titulos = [getattr(c, "titulo", "") for linha in painel.linhas for c in linha]
     assert any("Anfitriao por origem" in t for t in titulos)
     assert any("Onde parou" in t for t in titulos)
+    for rotulo in ("Contas criadas", po.ROTULO_COM_ESPACO, po.ROTULO_INICIOU, po.ROTULO_SO_RESERVA,
+                   po.ROTULO_HUNTER):
+        assert rotulo in titulos, rotulo
+
+
+def test_cartao_de_clique_no_anuncio_ignora_o_filtro_de_origem():
+    ctl = fl.controles("Teste", D, [po.campo(po.linhas([reg()]))])
+    cartao = po.cartao_clique(ctl)
+    assert cartao.titulo == "Contas com clique no anuncio"
+    assert "base_pf_origem" in cartao.fa
+    assert ctl.ref("origem_conta") not in cartao.fa
+
+
+def test_criterio_do_guia_e_um_so():
+    for trecho in ("pausado", "revisao_oculto", "fora_busca_ate", "aprovacao", "%(ocultos)s", "fotos_espacos",
+                   "bloqueio_status"):
+        assert trecho in po.GUIA, trecho
+    assert "no_guia as" not in po.CONSULTA and "from no_guia" in po.CONSULTA  # o CTE vive na BASE do sync, para o painel inteiro usar o mesmo
 
 
 def test_sem_dados_nao_cria_bloco():
@@ -83,7 +136,7 @@ def test_sem_dados_nao_cria_bloco():
 
 
 def test_rotulos_passam_no_padrao_de_formula():
-    for rotulo in (po.SEM_UTM, po.CLIQUE_META, po.LINK_META):
+    for rotulo in (po.SEM_UTM, po.CLIQUE_META, po.LINK_COMERCIAL, po.HUNTER_WHATSAPP, po.HUNTER_EMAIL):
         assert fl.seguro(rotulo), rotulo
 
 

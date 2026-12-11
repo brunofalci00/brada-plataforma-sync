@@ -1,11 +1,13 @@
-"""Anuncios da Primeira Fila na Meta (campanha de anfitrioes do Gui): investimento, cliques e custo por cadastro.
+"""Anuncios da Primeira Fila na Meta: investimento, cliques e custo por cadastro, por campanha e por anuncio.
 
 Fonte: API de Marketing da Meta, so leitura (token `ads_read` de um usuario do sistema do portfolio Brada, criado
-pelo Gui em 01/12). Sai um registro por anuncio e dia; vai para a base escondida `base_pf_meta` e os blocos da aba
-Primeira Fila leem com SUMIFS, entao seguem o periodo A/B do topo.
+pelo Gui em 01/12). Sai um registro por anuncio e dia, com a campanha; vai para a base escondida `base_pf_meta` e os
+blocos da aba Primeira Fila leem com SUMIFS, entao seguem o periodo A/B do topo. A tabela por campanha separa a
+campanha de anfitrioes da de produtores (11/12), para o custo por cadastro de uma nao misturar com o da outra.
 
-"Cadastros" sao os que a Meta atribui ao anuncio (evento CompleteRegistration do site, janela padrao da conta). Nao
-e a contagem do banco: o dashboard ainda nao le a origem das contas (ela fica em auth.users, fora do esquema dados).
+Trafego pago sai em dois numeros com rotulos diferentes: "Cadastros atribuidos pela Meta" (evento
+CompleteRegistration, atribuicao do Gerenciador, janela padrao da conta) e "Contas com clique no anuncio" (banco da
+PF: conta cuja origem e o clique no anuncio, de pf_origem). Nao sao a mesma coisa e nao precisam bater.
 
 Credenciais: META_ADS_READ_TOKEN e META_AD_ACCOUNT_ID no ambiente (CI); local, cai em
 ~/.brada-secrets/meta-primeira-fila.env. Sem token, a aba sai sem estes blocos (nao derruba o sync).
@@ -25,11 +27,11 @@ import painel_filtros as fl
 SECRETS_FILE = os.path.expanduser("~/.brada-secrets/meta-primeira-fila.env")
 VERSAO = "v21.0"
 INICIO = datetime.date(2026, 11, 17)  # pixel e API de Conversoes no ar (18/11); 1o gasto em 25/11
-CAMPOS = "ad_id,ad_name,spend,impressions,inline_link_clicks,actions"
+CAMPOS = "campaign_id,campaign_name,ad_id,ad_name,spend,impressions,inline_link_clicks,actions"
 CADASTRO = "complete_registration"
 VISITA = "landing_page_view"
 
-BASE = fl.Base("base_pf_meta", [("anuncio", "Anuncio", fl.TODOS)], [
+BASE = fl.Base("base_pf_meta", [("campanha", "Campanha", fl.TODAS), ("anuncio", "Anuncio", fl.TODOS)], [
     ("investimento", "Investimento (centavos)"), ("impressoes", "Impressoes"), ("cliques", "Cliques no link"),
     ("visitas", "Visitas a pagina"), ("cadastros", "Cadastros (Meta)")])
 FUNIL = [("Cliques no link", "cliques"), ("Visitas a pagina", "visitas"), ("Cadastros (segundo a Meta)", "cadastros")]
@@ -50,11 +52,19 @@ def _credenciais():
     return arq.get("META_ADS_READ_TOKEN"), arq.get("META_AD_ACCOUNT_ID")
 
 
-def nome_anuncio(nome, ad_id=""):
-    """Nome do anuncio no formato que pode entrar em formula (fl.seguro): tira o que nao passa e corta em 60."""
+def _nome_seguro(nome, reserva):
+    """Nome no formato que pode entrar em formula (fl.seguro): tira o que nao passa e corta em 60."""
     limpo = re.sub(r"[^\w .\-/()+]", " ", nome or "")
     limpo = re.sub(r"\s+", " ", limpo).strip()[:60].strip()
-    return limpo if limpo and fl.seguro(limpo) else f"anuncio {ad_id}".strip()
+    return limpo if limpo and fl.seguro(limpo) else reserva.strip()
+
+
+def nome_anuncio(nome, ad_id=""):
+    return _nome_seguro(nome, f"anuncio {ad_id}")
+
+
+def nome_campanha(nome, campaign_id=""):
+    return _nome_seguro(nome, f"campanha {campaign_id}")
 
 
 def _acao(registro, tipo):
@@ -66,7 +76,8 @@ def linhas(registros):
     regs = []
     for r in registros:
         dia = datetime.date.fromisoformat(r["date_start"])
-        regs.append((dia, {"anuncio": nome_anuncio(r.get("ad_name"), r.get("ad_id", ""))}, {
+        regs.append((dia, {"campanha": nome_campanha(r.get("campaign_name"), r.get("campaign_id", "")),
+                           "anuncio": nome_anuncio(r.get("ad_name"), r.get("ad_id", ""))}, {
             "investimento": round(float(r.get("spend") or 0) * 100),
             "impressoes": int(r.get("impressions") or 0),
             "cliques": int(r.get("inline_link_clicks") or 0),
@@ -102,8 +113,24 @@ def _brl(formula_centavos):
     return f"({formula_centavos})/100"
 
 
-def blocos(painel, ctl, linhas_base):
-    """Cartoes A x B, funil do clique ao cadastro e tabela por anuncio, todos no periodo A."""
+def _custo(s):
+    return fl.F(f'IF({s["cadastros"]}=0;"";{_brl(s["investimento"])}/{s["cadastros"]})')
+
+
+def _tabela_campanhas(flt, campanhas):
+    linhas = []
+    for c in campanhas:
+        s = {k: flt.soma_p(k, campanha=c) for k in ("investimento", "cliques", "cadastros")}
+        linhas.append([c, fl.F(_brl(s["investimento"])), fl.F(s["cliques"]), fl.F(s["cadastros"]), _custo(s)])
+    return dp.Tabela("Meta por campanha no periodo A (anfitriao e produtor separados)",
+                     ["Campanha", "Investimento", "Cliques no link", "Cadastros atribuidos pela Meta",
+                      "Custo por cadastro"], linhas,
+                     formatos=[None, dp.FMT_BRL, dp.FMT_INT, dp.FMT_INT, dp.FMT_BRL], spans=[4, 2, 2, 2, 2])
+
+
+def blocos(painel, ctl, linhas_base, cartao_banco=None):
+    """Cartoes A x B, tabela por campanha, funil do clique ao cadastro e tabela por anuncio, todos no periodo A.
+    cartao_banco: contas do banco com clique no anuncio (pf_origem.cartao_clique), ao lado do numero da Meta."""
     if not linhas_base:
         return
     flt = fl.Filtros(ctl, BASE)
@@ -113,15 +140,17 @@ def blocos(painel, ctl, linhas_base):
         fl.CartaoVivo("Investimento nos anuncios da Meta", inv["A"], inv["B"], dp.FMT_BRL),
         fl.CartaoVivo("Cliques no link dos anuncios", flt.soma_p("cliques", "A"), flt.soma_p("cliques", "B")),
         fl.CartaoVivo("Cadastros atribuidos pela Meta", cad["A"], cad["B"]),
+        cartao_banco,
         fl.CartaoVivo("Custo por cadastro (Meta)", f"IFERROR({inv['A']}/{cad['A']};0)",
                       f"IFERROR({inv['B']}/{cad['B']};0)", dp.FMT_BRL))
+    painel.linha(_tabela_campanhas(flt, BASE.opcoes(linhas_base, "campanha")))
     anuncios = BASE.opcoes(linhas_base, "anuncio")
     tabela = []
     for a in anuncios:
         s = {k: flt.soma_p(k, anuncio=a) for k, _ in BASE.etapas}
         tabela.append([a, fl.F(_brl(s["investimento"])), fl.F(s["impressoes"]), fl.F(s["cliques"]),
                        fl.F(f"IFERROR({s['cliques']}/{s['impressoes']};0)"), fl.F(s["visitas"]), fl.F(s["cadastros"]),
-                       fl.F(f'IF({s["cadastros"]}=0;"";{_brl(s["investimento"])}/{s["cadastros"]})')])
+                       _custo(s)])
     painel.linha(fl.FunilVivo("Anuncios da Meta: do clique ao cadastro (periodo A)", flt, FUNIL, altura=320,
                               subtitulo="Cadastro = o que a Meta atribui ao anuncio, nao a contagem do banco"),
                  fl.evolucao("Cliques no link dos anuncios da Meta no periodo A", flt, "cliques", "anuncio",
