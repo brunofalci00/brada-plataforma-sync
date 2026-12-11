@@ -35,7 +35,7 @@ def _componente(painel, titulo):
 def test_visao_geral_cartoes_alerta_e_funil_por_produto():
     painel, faltando = vg.montar_painel(_resumo(), AGORA)
     assert faltando == []
-    assert len(painel.linhas) == 3 and len(painel.linhas[0]) == 5
+    assert len(painel.linhas) == 5 and len(painel.linhas[0]) == 5  # +2: custo de IA (custos_ia.py)
     funil = _componente(painel, "Funil de cada produto")
     assert len(funil.linhas) == len(vg.PRODUTOS) and funil.gradiente == ()
 

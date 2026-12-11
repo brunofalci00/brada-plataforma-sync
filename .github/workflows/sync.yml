@@ -135,6 +135,22 @@ jobs:
           fi
           python explorar_disparos.py
 
+      # Custo de IA estimado pelo uso (decisao D4, 11/12): tokens por modelo e dia no Cloud Monitoring (so GET,
+      # timeSeries.list) dos 3 projetos com Gemini x tabela publica de precos -> base_custos_ia e chaves ia_* do
+      # resumo. Cada conta de servico le so o proprio projeto: plataforma = FIREBASE_SERVICE_ACCOUNT_JSON,
+      # Automatize = COMUNIDADE_SA_JSON, AprovAI = APROVAI_FIREBASE_SERVICE_ACCOUNT_JSON (conta firebase-adminsdk
+      # do aprovai-de156). Projeto sem credencial sai como "sem leitura"; o passo nunca derruba o sync.
+      # Antes da Visao Geral, que le o resumo e a base.
+      - name: Custos de IA -> Sheets
+        if: always() && steps.contrato.outcome == 'success'
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          COMUNIDADE_SA_JSON: ${{ secrets.COMUNIDADE_SA_JSON }}
+          APROVAI_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.APROVAI_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python custos_ia.py
+
       # Aba Visao Geral: le o resumo que os passos acima gravaram (dados_resumo) e a divisao
       # dos disparos no banco do SDR (sem o banco, sai sem esse bloco). Sempre por ultimo.
       - name: Visao Geral -> Sheets

@@ -13,6 +13,7 @@ O detalhe dos disparos mora na aba "Brenda".
 import datetime
 
 import sync
+import custos_ia
 import dashboard_painel as dp
 
 ABA = "Visão Geral"
@@ -213,13 +214,14 @@ def chaves_usadas():
     chaves |= {f"brenda_{f}_{c}_{s}" for _, f in FRENTES_BRENDA for _, c in CANAIS_BRENDA
                for s in sufixos + ("envios_30d", "envios_total")}
     chaves |= {f"brenda_{f}_email_devolvidos_7d" for _, f in FRENTES_BRENDA}
+    chaves |= custos_ia.CHAVES_VISAO_GERAL  # custo de IA estimado (custos_ia.py)
     return chaves | {"plataforma_aptos", "comunidade_membros", "incentivador_pipeline_reuniao",
                      "aprovai_mrr", "pf_comissao_mes", "pf_cliques_30d", "pf_conversas_30d",
                      "brenda_whatsapp_vagas_7d", "brenda_whatsapp_sem_numero_7d",
                      "pf_prospeccao_falhas_7d", "pf_prospeccao_tentativas_7d"}
 
 
-def montar_painel(r, agora, velhas=()):
+def montar_painel(r, agora, velhas=(), custos=()):
     faltando = []
     v = lambda k: valor(r, k, faltando)  # noqa: E731
     p = dp.Painel(ABA, "Ecossistema Brada · visao geral",
@@ -239,6 +241,7 @@ def montar_painel(r, agora, velhas=()):
     p.linha(dp.Tabela("O que fazer agora (Agir primeiro)",
                       ["O que olhar", "Agora", "Alerta se", "Situacao"], linhas_alerta(v, r),
                       spans=[6, 3, 2, 1]))
+    custos_ia.blocos_visao_geral(p, r, custos, agora.date())  # custo de IA estimado (D4, 11/12)
     return p, sorted(set(faltando))
 
 
@@ -251,7 +254,7 @@ def main():
     velhas = dp.chaves_velhas(svc, sync.SPREADSHEET_ID, agora.date(), usadas)
     if velhas:
         print(f"[AVISO] {len(velhas)} chave(s) do resumo sao de outro dia (passo falhou ou fonte fora): {velhas}")
-    painel, faltando = montar_painel(resumo, agora, velhas)
+    painel, faltando = montar_painel(resumo, agora, velhas, custos_ia.ler_base(svc, sync.SPREADSHEET_ID))
     if faltando:
         print(f"[AVISO] chaves ausentes no resumo (sairam como 0): {faltando}")
     painel.publicar(sh, svc, sync.SPREADSHEET_ID, indice=0)
