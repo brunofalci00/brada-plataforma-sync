@@ -53,7 +53,7 @@ def test_reuniao_da_brenda_so_conta_lead_que_ela_disparou():
     painel, _ = vg.montar_painel(r, AGORA)
     assert _componente(painel, "Reunioes: vindas da Brenda").valor == 2
     inc = next(l for l in _componente(painel, "Funil de cada produto").linhas if l[1] == "Brenda -> incentivadores")
-    assert inc[5] == "2 reunioes (3,1%)"  # 2 de 64 que clicaram ou responderam
+    assert inc[5] == "2 reunioes (3,1%)"  # 2 de 64 que responderam ou clicaram sem robo
     assert "incentivador_cards_reuniao" not in vg.chaves_usadas()
 
 
@@ -67,6 +67,7 @@ def test_etapas_escritas_com_percentual_sobre_a_anterior_e_periodo():
     linhas = {l[1]: l for l in _componente(painel, "Funil de cada produto").linhas}
     inc = linhas["Brenda -> incentivadores"]
     assert inc[2] == "desde 01/09" and inc[3].endswith("disparados") and "(" in inc[4]
+    assert inc[4].startswith("64 responderam/clicaram (sem robo)")  # clique do robo de e-mail nao e interesse
     plat = linhas["Plataforma, todas as origens"]
     assert plat[4] == "" and round(plat[6], 4) == round(57 / 156, 4)
 
@@ -139,6 +140,7 @@ def test_uma_unidade_fica_no_singular():
     import sync_visao_geral as vg
     assert vg.celula_etapa(1, "reunioes", 222) == "1 reuniao (0,45%)"
     assert vg.celula_etapa(1, "clicaram/responderam") == "1 clicou/respondeu"
+    assert vg.celula_etapa(1, "responderam/clicaram (sem robo)") == "1 respondeu/clicou (sem robo)"
     assert vg.celula_etapa(2, "reunioes") == "2 reunioes"
     assert vg.singular("com projeto apto") == "com projeto apto"
 
@@ -167,9 +169,11 @@ def _alertas(r):
     return {l[0]: l for l in vg.linhas_alerta(lambda k: r.get(k, 0), r)}
 
 
-def _canal(r, frente, canal, dias, sete, antes, trinta):
+def _canal(r, frente, canal, dias, sete, antes, trinta, total=None):
     r.update({f"brenda_{frente}_{canal}_dias_sem_envio": dias, f"brenda_{frente}_{canal}_envios_7d": sete,
               f"brenda_{frente}_{canal}_envios_7d_antes": antes, f"brenda_{frente}_{canal}_envios_30d": trinta})
+    if total is not None:
+        r[f"brenda_{frente}_{canal}_envios_total"] = total
     return r
 
 
@@ -185,11 +189,27 @@ def test_email_parado_vira_agir_mesmo_com_o_whatsapp_disparando():
     assert "Brenda: disparos para Elaboracao" not in alerta
 
 
-def test_canal_sem_envio_em_30_dias_e_desligado_e_frente_inteira_parada_vira_uma_linha():
+def test_canal_parado_ha_mais_de_30_dias_nao_some_com_o_outro_canal_ativo():
+    """Revisao de 11/12: com o corte de 30 dias, o e-mail da Elaboracao (ultimo envio 02/12) sumiria da lista em
+    01/01 com os leads ainda na fila; o WhatsApp da Plataforma (56 dias uteis parado) ja tinha sumido."""
+    r = {"brenda_plataforma_dias_sem_envio": 0, "brenda_elaboracao_dias_sem_envio": 0}
+    _canal(r, "plataforma", "email", 0, 70, 65, 300, total=2000)
+    _canal(r, "plataforma", "whatsapp", 56, 0, 0, 0, total=40)
+    _canal(r, "elaboracao", "email", 21, 0, 0, 0, total=397)  # ultimo envio ha 31 dias
+    _canal(r, "elaboracao", "whatsapp", 0, 5, 4, 28, total=60)
+    alerta = _alertas(r)
+    assert alerta["Brenda: WhatsApp para Plataforma"][-1] == "Agir"
+    assert "56 dias uteis sem envio" in alerta["Brenda: WhatsApp para Plataforma"][1]
+    assert alerta["Brenda: e-mail para Elaboracao"][-1] == "Agir"
+    assert alerta["Brenda: e-mail para Plataforma"][-1] == "Em dia"
+    assert alerta["Brenda: WhatsApp para Elaboracao"][-1] == "Em dia"
+
+
+def test_canal_que_nunca_mandou_fica_fora_e_frente_sem_canal_vira_uma_linha():
     r = {"brenda_plataforma_dias_sem_envio": 0, "brenda_incentivador_dias_sem_envio": 40}
-    _canal(r, "plataforma", "email", 0, 70, 65, 300)
-    _canal(r, "plataforma", "whatsapp", 50, 0, 0, 0)
-    _canal(r, "incentivador", "email", 40, 0, 0, 0)
+    _canal(r, "plataforma", "email", 0, 70, 65, 300, total=2000)
+    _canal(r, "plataforma", "whatsapp", 99, 0, 0, 0, total=0)
+    _canal(r, "incentivador", "email", 40, 0, 0, 0)  # rodada antiga sem envios_total: vale o de 30 dias
     alerta = _alertas(r)
     assert "Brenda: WhatsApp para Plataforma" not in alerta and alerta["Brenda: e-mail para Plataforma"][-1] == "Em dia"
     assert alerta["Brenda: disparos para Incentivador"][-1] == "Agir"
@@ -228,6 +248,7 @@ def test_agenda_com_executivo_que_saiu_e_prospeccao_da_pf_falhando():
 def test_chaves_novas_de_saude_estao_nas_usadas():
     usadas = vg.chaves_usadas()
     for k in ("brenda_elaboracao_email_dias_sem_envio", "brenda_elaboracao_whatsapp_envios_30d",
+              "brenda_plataforma_whatsapp_envios_total",
               "brenda_incentivador_email_devolvidos_7d", "brenda_whatsapp_sem_numero_7d",
               "incentivador_agenda_exec_fora", "pf_prospeccao_falhas_7d"):
         assert k in usadas

@@ -296,8 +296,9 @@ def _no_periodo(envios, m, hoje, de, ate):
 
 def resumo_por_canal(envios, hoje):
     """As mesmas chaves do resumo_saude por frente E canal (brenda_<frente>_<email|whatsapp>_...) mais envios em
-    30 dias, para o alerta da Visao Geral nao perder um canal parado enquanto o outro segue (o e-mail da
-    Elaboracao parou em 02/12 e o WhatsApp continuou). E-mail tambem leva os devolvidos (bounce) em 7 dias."""
+    30 dias e desde o inicio, para o alerta da Visao Geral nao perder um canal parado enquanto o outro segue (o
+    e-mail da Elaboracao parou em 02/12 e o WhatsApp continuou), nem depois de 30 dias parado. E-mail tambem leva
+    os devolvidos (bounce) em 7 dias."""
     out = {}
     for canal, _ in CANAIS:
         do_canal = [e for e in envios if sdr._canal(e["canal"]) == canal]
@@ -307,6 +308,7 @@ def resumo_por_canal(envios, hoje):
             for sufixo in ("dias_sem_envio", "envios_7d", "envios_7d_antes"):
                 out[f"brenda_{f}_{canal}_{sufixo}"] = por_frente[f"brenda_{f}_{sufixo}"]
             out[f"brenda_{f}_{canal}_envios_30d"] = len(_no_periodo(do_canal, m, hoje, 30, 0))
+            out[f"brenda_{f}_{canal}_envios_total"] = sum(1 for e in do_canal if e.get("modalidade") == m)
             if canal == "email":
                 out[f"brenda_{f}_email_devolvidos_7d"] = sum(bool(e.get("bounce"))
                                                              for e in _no_periodo(do_canal, m, hoje, 7, 0))

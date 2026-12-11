@@ -206,6 +206,8 @@ def test_resumo_por_canal_separa_email_e_whatsapp_de_cada_frente():
     assert r["brenda_elaboracao_email_dias_sem_envio"] == 7 and r["brenda_elaboracao_email_envios_30d"] == 3
     assert r["brenda_elaboracao_email_envios_7d"] == 0 and r["brenda_elaboracao_email_envios_7d_antes"] == 3
     assert r["brenda_elaboracao_whatsapp_dias_sem_envio"] == 1 and r["brenda_elaboracao_whatsapp_envios_30d"] == 1
+    assert r["brenda_elaboracao_whatsapp_envios_total"] == 2 and r["brenda_elaboracao_email_envios_total"] == 3
+    assert r["brenda_incentivador_whatsapp_envios_total"] == 0
     assert r["brenda_incentivador_whatsapp_dias_sem_envio"] == 99  # nunca mandou
     assert r["brenda_incentivador_email_devolvidos_7d"] == 1 and r["brenda_incentivador_email_envios_7d"] == 2
     assert "brenda_incentivador_whatsapp_devolvidos_7d" not in r

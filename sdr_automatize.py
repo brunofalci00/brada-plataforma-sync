@@ -20,6 +20,16 @@ INCENTIVADOR = "incentivador"
 ELABORACAO = "elaboracao"
 APTOS = "aprovado_selfservice"
 
+# Clique ou visita ate 15 min depois do envio e o robo de seguranca do e-mail corporativo abrindo o link: o mesmo
+# corte da regra da Automatize (`agenda_registrar_visita`/`agenda_sinal_real`). 11/12: 234 dos 237 envios do
+# Incentivador com clique tinham o clique ate 15 min depois do envio.
+JANELA_ROBO_MIN = 15
+
+
+def _clique_real(prefixo=""):
+    return (f"coalesce({prefixo}clicou_em > {prefixo}enviado_em + interval '{JANELA_ROBO_MIN} minutes', false)")
+
+
 CONSULTA = """
     select lead_id, dia, canal,
            aberto_em is not null, clicou_em is not null, respondeu_em is not null,
@@ -27,14 +37,15 @@ CONSULTA = """
            coalesce(card_hubspot_em::date >= dia, false), coalesce(cadastro_em::date >= dia, false),
            bounce_em is not null,
            clicou_agendar_em is not null, agendamento_pedido_em is not null, compareceu_em is not null,
-           fonte_slug
+           """ + _clique_real() + """, fonte_slug
     from dados.envios
     where modalidade = %s and coalesce(origem_evento, '') not like 'backfill%%'
 """
 # `agenda` junta clique em agendar e visita marcada (legado, so no raw); o clique em agendar sozinho inclui o robo
 # de seguranca do e-mail corporativo (rodada 2 de 11/12: 168 de 169 visitas ate 10 min depois do envio).
+# `clicou` inclui o robo; `clicou_real` e o clique mais de 15 min depois do envio.
 CAMPOS = ("lead_id", "dia", "canal", "abriu", "clicou", "respondeu", "agenda", "card", "cadastro", "bounce",
-          "clicou_agendar", "pediu_horario", "compareceu", "fonte")
+          "clicou_agendar", "pediu_horario", "compareceu", "clicou_real", "fonte")
 MARCAS = CAMPOS[3:-1]
 
 
@@ -136,7 +147,7 @@ CONSULTA_FRENTES = """
            coalesce(e.card_hubspot_em::date >= e.dia, false), coalesce(e.cadastro_em::date >= e.dia, false),
            e.bounce_em is not null,
            e.clicou_agendar_em is not null, e.agendamento_pedido_em is not null, e.compareceu_em is not null,
-           l.origem, e.lead_id
+           """ + _clique_real("e.") + """, l.origem, e.lead_id
     from dados.envios e
     left join dados.leads l on l.id = e.lead_id
     where e.modalidade in (%s, %s, %s) and e.dia is not null
@@ -212,10 +223,9 @@ def fila_do_dia(conn):
     return out
 
 
-# Visita a agenda que NAO veio ate 15 min depois de um envio para o mesmo lead: o mesmo corte da regra da
-# Automatize (`agenda_registrar_visita`/`agenda_sinal_real`). Dentro da janela e o robo de seguranca do e-mail
-# corporativo abrindo o link (rodada 2 de 11/12: 168 de 169 visitas desde 01/10). Visita de lead de teste fica fora.
-JANELA_ROBO_MIN = 15
+# Visita a agenda que NAO veio ate 15 min depois de um envio para o mesmo lead (JANELA_ROBO_MIN). Dentro da
+# janela e o robo de seguranca do e-mail corporativo (rodada 2 de 11/12: 168 de 169 visitas desde 01/10).
+# Visita de lead de teste fica fora.
 CONSULTA_VISITA_REAL = f"""
     select distinct v.lead_id
     from dados.agenda_visitas v

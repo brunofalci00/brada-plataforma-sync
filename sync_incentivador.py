@@ -2,8 +2,8 @@
 Canal Incentivador -> aba `Incentivador` (junta as antigas `SDR Incentivador` e
 `Disparo Incentivador`).
 
-Funil por lead: disparo da Brenda -> clicou ou respondeu -> reuniao ou alem (estagio
-ATUAL do card, ao vivo no HubSpot). Ao lado, o funil da agenda: clicou em agendar
+Funil por lead: disparo da Brenda -> respondeu ou clicou sem robo (clique 15+ min
+depois do envio) -> reuniao ou alem (estagio ATUAL do card, ao vivo no HubSpot). Ao lado, o funil da agenda: clicou em agendar
 (inclui o robo do e-mail corporativo) -> visitou fora dos 15 min do envio -> pediu
 horario -> compareceu. Clique nao e agendamento. Cada etapa conta quem chegou PELO
 MENOS ate ela, entao o funil nunca sobe.
@@ -30,15 +30,19 @@ SEMANAS = 10
 # (mesmo corte da regra `agenda_sinal_real` da Automatize), o pedido de horario e o comparecimento.
 CLICOU_AGENDAR = "Clicou em agendar (inclui robo de e-mail)"
 VISITA_REAL = "Visitou a agenda fora da janela de 15 min do envio"
+# Engajou = respondeu, clicou 15+ min depois do envio, visitou a agenda fora da janela, pediu horario ou teve
+# reuniao. Clique ate 15 min do envio, clique em agendar e card aberto pela visita sao o robo (11/12: 234 dos
+# 237 envios com clique; 257 leads "clicaram ou responderam" e so 22 responderam).
+ENGAJARAM = "Responderam ou clicaram (sem robo)"
 FUNIL_AGENDA = [(CLICOU_AGENDAR, "clicou_agendar"), (VISITA_REAL, "visita_real"),
                 ("Pediu horario", "pediu_horario"), ("Compareceu", "compareceu")]
 BASE = fl.Base("base_incentivador", [("canal", "Canal", fl.TODOS), ("fonte", "Fonte", fl.TODAS)], [
     ("disparados", "Disparados"), ("entregues", "Entregues"), ("abriram", "Abriram"),
-    ("engajaram", "Clicaram ou responderam")] + [(k, n) for n, k in FUNIL_AGENDA] + [
+    ("engajaram", ENGAJARAM)] + [(k, n) for n, k in FUNIL_AGENDA] + [
     ("card", "Card no HubSpot"), ("reuniao", "Tiveram reuniao"), ("ganho", "Ganho")])
 # Reuniao vem do HubSpot (resposta, WhatsApp ou agenda), nao so da agenda: fica no funil principal.
 FUNIL_VIVO = [("Disparados", "disparados"), ("Entregues", "entregues"), ("Abriram", "abriram"),
-              ("Clicaram ou responderam", "engajaram"), ("Tiveram reuniao", "reuniao"), ("Ganho", "ganho")]
+              (ENGAJARAM, "engajaram"), ("Tiveram reuniao", "reuniao"), ("Ganho", "ganho")]
 CANAIS = ["E-mail", "WhatsApp", "E-mail + WhatsApp"]
 
 CONSULTA_CARDS = "select lead_id, deal_id from dados.hubspot_cards where deal_id is not null"
@@ -63,11 +67,11 @@ def completar_lead(lead_id, l, deal, estagios, passou, visitas_reais):
     estagio = estagios.get(deal) if deal else None
     card = l["card"] or deal is not None
     agenda = etapas_agenda(lead_id, l, visitas_reais)
-    legado = l["agenda"] or card
-    engajou = l["clicou"] or l["respondeu"] or legado or agenda["clicou_agendar"]
-    return dict(l, **agenda, card=card, estagio=estagio, agenda=legado, engajou=engajou,
-                abriu=l["abriu"] or engajou, ganho=estagio in hub.GANHO_OU_ALEM,
-                reuniao=estagio in hub.BEYOND_REUNIAO or bool(deal and passou.get(deal)))
+    reuniao = estagio in hub.BEYOND_REUNIAO or bool(deal and passou.get(deal))
+    # Reuniao entra para o funil nunca subir; clique com robo, legado `agenda` e card sozinho nao entram.
+    engajou = bool(l["respondeu"] or l.get("clicou_real") or agenda["visita_real"] or reuniao)
+    return dict(l, **agenda, card=card, estagio=estagio, agenda=l["agenda"] or card, engajou=engajou,
+                abriu=l["abriu"] or engajou, ganho=estagio in hub.GANHO_OU_ALEM, reuniao=reuniao)
 
 
 def completar(leads, cards_por_lead, estagios, passou=None, visitas_reais=frozenset()):
@@ -95,7 +99,7 @@ def funil(leads):
     v = list(leads.values())
     return [
         ("Disparados", len(v)),
-        ("Clicaram ou responderam", sum(l["engajou"] for l in v)),
+        (ENGAJARAM, sum(l["engajou"] for l in v)),
         ("Tiveram reuniao", sum(l["reuniao"] for l in v)),
     ]
 

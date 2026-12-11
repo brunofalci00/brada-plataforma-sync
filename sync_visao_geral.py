@@ -29,8 +29,9 @@ CHAVE_REUNIAO_BRENDA = "incentivador_reuniao"
 # funil tem a propria profundidade e o proprio periodo, entao as linhas nao se comparam entre si.
 PRODUTOS = [
     # Reuniao: mesma contagem do cartao "Reunioes: vindas da Brenda" (CHAVE_REUNIAO_BRENDA, ver ali o criterio).
+    # Meio: resposta ou clique 15+ min depois do envio (o clique antes disso e o robo do e-mail corporativo).
     ("Incentivador", "Brenda -> incentivadores", "desde 01/09",
-     [("disparados", "incentivador_disparados"), ("clicaram/responderam", "incentivador_engajaram"),
+     [("disparados", "incentivador_disparados"), ("responderam/clicaram (sem robo)", "incentivador_engajaram"),
       ("reunioes", CHAVE_REUNIAO_BRENDA)]),
     # Decisao do Bruno (25/11): uma linha por publico, de todas as origens. O pedaco da Brenda mora na aba Brenda.
     ("Proponente plataforma", "Plataforma, todas as origens", "total",
@@ -48,8 +49,8 @@ PRODUTOS = [
       ("cadastraram", "pf_produtor_cadastros")]),
 ]
 FRENTES_BRENDA = [("Incentivador", "incentivador"), ("Elaboracao", "elaboracao"), ("Plataforma", "plataforma")]
-# Canal em uso = mandou algo em 30 dias; o alerta de parada olha cada um (11/12: o e-mail da Elaboracao parou
-# em 02/12 e o alerta por frente nao pegou, porque o WhatsApp seguia). Canal sem envio em 30 dias e desligado.
+# O alerta de parada olha cada canal que ja mandou algo (11/12: o e-mail da Elaboracao parou em 02/12 e o alerta
+# por frente nao pegou, porque o WhatsApp seguia). Canal parado ha muito segue na lista: nao some em silencio.
 CANAIS_BRENDA = [("e-mail", "email"), ("WhatsApp", "whatsapp")]
 LIMITE_PARADA = 2  # mesmo corte da aba Brenda
 MIN_QUEDA = 20  # semana anterior com menos envios que isso nao entra no alerta de queda (oscila a toa)
@@ -136,14 +137,21 @@ def linha_parada(rotulo, prefixo, v, r):
     return [rotulo, agora, f"parou {LIMITE_PARADA + 1}+ dias ou caiu à metade", situacao(agir)]
 
 
+def canal_usado(prefixo, v, r):
+    """Canal que ja mandou algo: envios desde o inicio; rodada sem essa chave usa os 30 dias."""
+    for sufixo in ("envios_total", "envios_30d"):
+        if f"{prefixo}_{sufixo}" in r:
+            return v(f"{prefixo}_{sufixo}") > 0
+    return False
+
+
 def canais_em_uso(chave, v, r):
-    """Canais da frente com envio em 30 dias; rodada antiga sem as chaves por canal = nenhum (cai no da frente)."""
-    return [(nome, c) for nome, c in CANAIS_BRENDA
-            if f"brenda_{chave}_{c}_envios_30d" in r and v(f"brenda_{chave}_{c}_envios_30d") > 0]
+    """Canais da frente que ja mandaram algo; rodada antiga sem as chaves por canal = nenhum (cai no da frente)."""
+    return [(nome, c) for nome, c in CANAIS_BRENDA if canal_usado(f"brenda_{chave}_{c}", v, r)]
 
 
 def linhas_brenda(v, r):
-    """Uma linha por canal em uso de cada frente; frente sem canal em uso (parada ha 30+ dias) vira uma linha so."""
+    """Uma linha por canal usado de cada frente (parado ha muito tambem); frente sem canal usado vira uma linha so."""
     out = []
     for nome, chave in FRENTES_BRENDA:
         canais = canais_em_uso(chave, v, r)
@@ -203,7 +211,7 @@ def chaves_usadas():
     sufixos = ("dias_sem_envio", "envios_7d", "envios_7d_antes")
     chaves |= {f"brenda_{f}_{s}" for _, f in FRENTES_BRENDA for s in sufixos}
     chaves |= {f"brenda_{f}_{c}_{s}" for _, f in FRENTES_BRENDA for _, c in CANAIS_BRENDA
-               for s in sufixos + ("envios_30d",)}
+               for s in sufixos + ("envios_30d", "envios_total")}
     chaves |= {f"brenda_{f}_email_devolvidos_7d" for _, f in FRENTES_BRENDA}
     return chaves | {"plataforma_aptos", "comunidade_membros", "incentivador_pipeline_reuniao",
                      "aprovai_mrr", "pf_comissao_mes", "pf_cliques_30d", "pf_conversas_30d",

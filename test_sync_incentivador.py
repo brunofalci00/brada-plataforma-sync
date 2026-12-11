@@ -14,14 +14,26 @@ def _leads():
         e = {"lead_id": lead, "dia": D(2026, 11, 10), "canal": "email"}
         e.update({m: marcas.get(m, False) for m in sdra.MARCAS})
         envios.append(e)
-    # "e" tem card no HubSpot sem nenhuma marca de clique: o card puxa as etapas anteriores
+    # "c" tem card que chegou a reuniao; "e" tem card perdido sem nenhuma marca (card sozinho e o robo da agenda)
     return si.completar(sdra.por_lead(envios), {"c": "d1", "e": "d2"}, {"d1": REUNIAO, "d2": "closedlost"})
 
 
 def test_funil_cumulativo_nunca_sobe():
     etapas = [v for _, v in si.funil(_leads())]
-    assert etapas == [5, 4, 1]  # reuniao vem do card do HubSpot, que puxa o engajamento
+    assert etapas == [5, 2, 1]  # engajaram: "d" respondeu e "c" teve reuniao; clique de "b" e card de "e" nao
     assert etapas == sorted(etapas, reverse=True)
+    assert [n for n, _ in si.funil(_leads())][1] == "Responderam ou clicaram (sem robo)"
+
+
+def test_clique_do_robo_nao_e_engajamento():
+    """Revisao de 11/12: 234 dos 237 envios com clique tinham o clique ate 15 min do envio; 257 leads "clicaram ou
+    responderam" e so 22 responderam. Engajou = respondeu, clicou 15+ min depois, visita real ou reuniao."""
+    leads = si.completar(sdra.por_lead([
+        _lead("robo", clicou=True, agenda=True, clicou_agendar=True), _lead("gente", clicou=True, clicou_real=True),
+        _lead("resp", respondeu=True), _lead("visita"), _lead("card", card=True)]),
+        {}, {}, visitas_reais=frozenset({"visita"}))
+    assert {k for k, l in leads.items() if l["engajou"]} == {"gente", "resp", "visita"}
+    assert leads["robo"]["agenda"] and leads["card"]["card"]  # o raw legado segue igual
 
 
 def _lead(lead, **marcas):

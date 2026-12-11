@@ -108,6 +108,12 @@ def test_agenda_le_so_os_executivos_ativos():
     assert sdra.CONSULTA_AGENDA_EXECUTIVOS.endswith("where ativo")
 
 
+def test_clique_real_e_15_min_depois_do_envio_nas_duas_consultas():
+    assert sdra.MARCAS[-1] == "clicou_real"
+    assert "coalesce(clicou_em > enviado_em + interval '15 minutes', false), fonte_slug" in sdra.CONSULTA
+    assert "coalesce(e.clicou_em > e.enviado_em + interval '15 minutes', false), l.origem" in sdra.CONSULTA_FRENTES
+
+
 def test_consultas_trazem_as_etapas_da_agenda_na_ordem_das_marcas():
     for m in ("clicou_agendar", "pediu_horario", "compareceu"):
         assert m in sdra.MARCAS
