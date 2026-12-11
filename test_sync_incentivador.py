@@ -20,8 +20,58 @@ def _leads():
 
 def test_funil_cumulativo_nunca_sobe():
     etapas = [v for _, v in si.funil(_leads())]
-    assert etapas == [5, 4, 2, 1]  # agenda e card sao uma etapa so (o robo cria o card)
+    assert etapas == [5, 4, 1]  # reuniao vem do card do HubSpot, que puxa o engajamento
     assert etapas == sorted(etapas, reverse=True)
+
+
+def _lead(lead, **marcas):
+    e = {"lead_id": lead, "dia": D(2026, 11, 10), "canal": "email"}
+    e.update({m: marcas.get(m, False) for m in sdra.MARCAS})
+    return e
+
+
+def test_clique_em_agendar_nao_e_visita_nem_agendamento():
+    """Rodada 2 de 11/12: 168 de 169 visitas a agenda vieram ate 10 min do envio (robo do e-mail corporativo)."""
+    leads = si.completar(sdra.por_lead([_lead("robo", clicou_agendar=True), _lead("gente"), _lead("veio")]),
+                         {}, {}, visitas_reais=frozenset({"gente"}))
+    assert [v for _, v in si.funil_agenda(leads)] == [2, 1, 0, 0]
+    assert leads["robo"]["clicou_agendar"] and not leads["robo"]["visita_real"]
+    assert leads["gente"]["clicou_agendar"] and leads["gente"]["engajou"]  # visita sem clique (link no WhatsApp)
+    assert [n for n, _ in si.funil_agenda(leads)] == [si.CLICOU_AGENDAR, si.VISITA_REAL, "Pediu horario", "Compareceu"]
+
+
+def test_funil_da_agenda_e_cumulativo():
+    leads = si.completar(sdra.por_lead([_lead("c", compareceu=True), _lead("p", pediu_horario=True)]), {}, {})
+    assert [v for _, v in si.funil_agenda(leads)] == [2, 2, 2, 1]
+
+
+def test_completar_nao_muda_a_entrada():
+    leads = sdra.por_lead([_lead("x")])
+    antes = {k: dict(v) for k, v in leads.items()}
+    si.completar(leads, {"x": "d1"}, {"d1": REUNIAO}, visitas_reais=frozenset({"x"}))
+    assert leads == antes
+
+
+def test_raw_tem_uma_coluna_por_cabecalho():
+    linhas = si.montar_raw(_leads())
+    assert all(len(l) == len(si.HEADER_RAW) for l in linhas) and si.HEADER_RAW[-4:] == [
+        "clicou_agendar", "visita_fora_15min", "pediu_horario", "compareceu"]
+
+
+def test_executivo_da_agenda_sem_usuario_ativo_no_hubspot():
+    """11/12: os dois executivos ativos na agenda tinham sido arquivados no HubSpot em 02/12. Casa pelo e-mail; sem
+    e-mail conhecido, pelo primeiro nome (prefixo: apelido e nome)."""
+    agenda = [("teo", "Teo", "mail-teo"), ("caio", "Caio", "mail-desconhecido"),
+              ("ana", "Ana", None), ("bia", "Bia", "mail-bia"), ("iara", "Iara", "")]
+    ativos = [{"firstName": "Ana Clara", "email": "mail-ana"}, {"firstName": "Beatriz", "email": "MAIL-BIA"},
+              {"firstName": "Iara", "email": "mail-iara"}]
+    arquivados = [{"firstName": "Teodoro", "email": "mail-teo"}]
+    assert si.executivos_fora(agenda, ativos, arquivados) == 2
+    # Teo sem e-mail casaria pelo nome com um Teodoro ativo; com o e-mail de usuario arquivado, saiu
+    assert si.executivos_fora([("teo", "Teo", None)], [{"firstName": "Teodoro", "email": "x"}]) == 0
+    assert si.executivos_fora([("teo", "Teo", "mail-teo")], [{"firstName": "Teodoro", "email": "x"}],
+                              arquivados) == 1
+    assert si.executivos_fora([], ativos) == 0
 
 
 def test_card_perdido_que_passou_por_reuniao_conta_reuniao():
@@ -35,9 +85,9 @@ def test_base_um_lead_por_linha_cumulativa_com_ganho():
                **{m: False for m in sdra.MARCAS}}]
     leads = dict(_leads(), **si.completar(sdra.por_lead(envios), {"g": "d3"}, {"d3": "1253324968"}))
     linhas = si.linhas_base(leads)
-    # 10/11: 5 leads sem fonte; 11/11: 1 lead que fechou patrocinio (card puxa agenda, engajou e abriu)
+    # 10/11: 5 leads sem fonte; 11/11: 1 lead que fechou patrocinio (card puxa engajou e abriu, nao a agenda)
     assert linhas[0][:3] == [46336, "E-mail", "sem fonte"] and linhas[0][3] == 5
-    assert linhas[1] == [46337, "E-mail", "patrocinadores-brada", 1, 1, 1, 1, 1, 1, 1, 1]
+    assert linhas[1] == [46337, "E-mail", "patrocinadores-brada", 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1]
 
 
 def test_pipeline_hubspot_conta_reuniao_por_quem_trabalha():
@@ -67,10 +117,13 @@ def test_painel_e_resumo():
     hs = {"total_automatize": 1, "total_executivo": 2, "rows": []}
     leads = _leads()
     painel, resumo, linhas = si.montar_painel(leads, hs, datetime.datetime(2026, 11, 12, 9))
-    assert resumo["incentivador_disparados"] == 5 and resumo["incentivador_agenda"] == 2
+    assert resumo["incentivador_disparados"] == 5 and "incentivador_agenda" not in resumo
+    assert resumo["incentivador_clicou_agendar"] == 0 and resumo["incentivador_pediu_horario"] == 0
     assert painel.linhas[0][0].__class__.__name__ == "Controles"  # filtros sempre na 1a linha
     titulos = [c.titulo for linha in painel.linhas[1:] for c in linha]
     assert "Do disparo ao ganho (periodo A)" in titulos and "Conversao por semana de disparo" not in titulos
+    assert "Agenda: do clique ao comparecimento (periodo A)" in titulos
+    assert "Abriram a agenda" not in titulos  # clique nao e agendamento
     funil = next(c for linha in painel.linhas[1:] for c in linha if c.titulo == "Do disparo ao ganho (periodo A)")
     assert all(str(v).startswith("=") for linha in funil.bloco()[1:] for v in linha[1:])  # tudo vivo
 

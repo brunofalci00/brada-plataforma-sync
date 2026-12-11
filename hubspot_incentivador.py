@@ -187,20 +187,28 @@ def cards_ao_vivo(deal_ids):
     return cards
 
 
-def nomes_donos():
-    """owner_id -> nome do executivo (funcionario da Brada, nao lead)."""
+def donos(arquivados=False):
+    """Usuarios do HubSpot (GET /crm/v3/owners, paginado); `arquivados=True` traz so os que sairam."""
     if not HUBSPOT_TOKEN:
-        return {}
-    out, after = {}, None
+        return []
+    out, after = [], None
     while True:
-        url = "https://api.hubapi.com/crm/v3/owners?limit=100" + (f"&after={after}" if after else "")
+        url = ("https://api.hubapi.com/crm/v3/owners?limit=100" + ("&archived=true" if arquivados else "")
+               + (f"&after={after}" if after else ""))
         data = hs_get(url)
-        for o in data.get("results", []):
-            nome = " ".join(x for x in (o.get("firstName"), o.get("lastName")) if x).strip()
-            out[str(o["id"])] = nome or f"Dono {o['id']}"
+        out.extend(data.get("results", []))
         after = (data.get("paging") or {}).get("next", {}).get("after")
         if not after:
             return out
+
+
+def nomes_donos():
+    """owner_id -> nome do executivo (funcionario da Brada, nao lead)."""
+    out = {}
+    for o in donos():
+        nome = " ".join(x for x in (o.get("firstName"), o.get("lastName")) if x).strip()
+        out[str(o["id"])] = nome or f"Dono {o['id']}"
+    return out
 
 
 def estagios_ao_vivo(deal_ids):

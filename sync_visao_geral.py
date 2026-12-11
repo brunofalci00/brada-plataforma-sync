@@ -4,7 +4,8 @@ Roda por ultimo no CI. Nao consulta fonte: le a aba escondida `dados_resumo`, qu
 cada sync de canal acabou de gravar (chave -> valor). Chave ausente vira 0 e sai
 no log; a aba nao quebra.
 
-Tres blocos: 5 cartoes, o alerta "a Brenda esta disparando?" e uma linha por produto,
+Tres blocos: 5 cartoes, os alertas de saude (Brenda por frente e canal, devolucao do e-mail, vagas de
+WhatsApp perdidas, agenda x HubSpot, prospeccao da Primeira Fila) e uma linha por produto,
 com o nome de cada etapa escrito na celula (sem "comeco/meio/fim") e o periodo que a linha cobre.
 O detalhe dos disparos mora na aba "Brenda".
 """
@@ -47,8 +48,14 @@ PRODUTOS = [
       ("cadastraram", "pf_produtor_cadastros")]),
 ]
 FRENTES_BRENDA = [("Incentivador", "incentivador"), ("Elaboracao", "elaboracao"), ("Plataforma", "plataforma")]
+# Canal em uso = mandou algo em 30 dias; o alerta de parada olha cada um (11/12: o e-mail da Elaboracao parou
+# em 02/12 e o alerta por frente nao pegou, porque o WhatsApp seguia). Canal sem envio em 30 dias e desligado.
+CANAIS_BRENDA = [("e-mail", "email"), ("WhatsApp", "whatsapp")]
 LIMITE_PARADA = 2  # mesmo corte da aba Brenda
 MIN_QUEDA = 20  # semana anterior com menos envios que isso nao entra no alerta de queda (oscila a toa)
+MAX_DEVOLUCAO = 0.05  # e-mail devolvido (bounce) em 7 dias; referencia de mercado e ate 2%
+MIN_DEVOLUCAO = 20  # menos e-mails que isso na semana: a taxa engana
+MAX_ZAP_SEM_NUMERO = 0.2  # vagas de WhatsApp gastas com numero sem WhatsApp (19/11 a 11/12: 53%)
 
 
 def caiu_pela_metade(sete, antes):
@@ -62,6 +69,8 @@ ALERTAS = [
     ("Plataforma: projetos com prazo vencido (sairam da vitrine)", "plataforma_a_reativar", 0, "mais de 0"),
     ("Plataforma: projetos em rascunho que faltam ate 3 campos para publicar", "plataforma_rascunhos_perto", 0,
      "mais de 0"),
+    # Executivo ativo na agenda sem usuario ativo no HubSpot: o card do proximo lead real iria para quem saiu.
+    ("Incentivador: agenda sugere executivo que saiu do HubSpot", "incentivador_agenda_exec_fora", 0, "mais de 0"),
 ]
 
 
@@ -108,38 +117,98 @@ def linha_produto(publico, produto, periodo, etapas, v):
     return [publico, produto, periodo, cels[0], meio, cels[-1], dp.taxa(qtds[-1], qtds[0]) if ligado else ""]
 
 
-def linhas_alerta(v, r):
-    """[o que olhar, agora, dispara quando, situacao]: Brenda por frente, Incentivador, Plataforma, Primeira Fila."""
+def situacao(agir):
+    return "Agir" if agir else "Em dia"
+
+
+def linha_parada(rotulo, prefixo, v, r):
+    """Parada (dias uteis sem envio) ou queda a metade de uma frente (prefixo brenda_<frente>) ou de um canal dela
+    (brenda_<frente>_<canal>)."""
+    chave_dias = f"{prefixo}_dias_sem_envio"
+    dias = int(v(chave_dias)) if chave_dias in r else 99  # sem dado = alerta, nunca "ok"
+    sete = int(v(f"{prefixo}_envios_7d"))
+    chave_antes = f"{prefixo}_envios_7d_antes"
+    antes = int(v(chave_antes)) if chave_antes in r else None  # rodada antiga sem a chave: so o alerta de parada
+    agora = f"{sete} na semana" + (f", {antes} na anterior" if antes is not None else "")
+    if dias:
+        agora += f" · {dias} {'dia util' if dias == 1 else 'dias uteis'} sem envio"
+    agir = dias > LIMITE_PARADA or (antes is not None and caiu_pela_metade(sete, antes))
+    return [rotulo, agora, f"parou {LIMITE_PARADA + 1}+ dias ou caiu à metade", situacao(agir)]
+
+
+def canais_em_uso(chave, v, r):
+    """Canais da frente com envio em 30 dias; rodada antiga sem as chaves por canal = nenhum (cai no da frente)."""
+    return [(nome, c) for nome, c in CANAIS_BRENDA
+            if f"brenda_{chave}_{c}_envios_30d" in r and v(f"brenda_{chave}_{c}_envios_30d") > 0]
+
+
+def linhas_brenda(v, r):
+    """Uma linha por canal em uso de cada frente; frente sem canal em uso (parada ha 30+ dias) vira uma linha so."""
     out = []
     for nome, chave in FRENTES_BRENDA:
-        chave_dias = f"brenda_{chave}_dias_sem_envio"
-        dias = int(v(chave_dias)) if chave_dias in r else 99  # sem dado = alerta, nunca "ok"
-        sete = int(v(f"brenda_{chave}_envios_7d"))
-        chave_antes = f"brenda_{chave}_envios_7d_antes"
-        antes = int(v(chave_antes)) if chave_antes in r else None  # rodada antiga sem a chave: so o alerta de parada
-        agora = f"{sete} na semana" + (f", {antes} na anterior" if antes is not None else "")
-        if dias:
-            agora += f" · {dias} {'dia util' if dias == 1 else 'dias uteis'} sem envio"
-        agir = dias > LIMITE_PARADA or (antes is not None and caiu_pela_metade(sete, antes))
-        out.append([f"Brenda: disparos para {nome}", agora,
-                    f"parou {LIMITE_PARADA + 1}+ dias ou caiu à metade",
-                    "Agir" if agir else "Em dia"])
+        canais = canais_em_uso(chave, v, r)
+        if not canais:
+            out.append(linha_parada(f"Brenda: disparos para {nome}", f"brenda_{chave}", v, r))
+        out += [linha_parada(f"Brenda: {canal} para {nome}", f"brenda_{chave}_{c}", v, r) for canal, c in canais]
+    return out
+
+
+def linhas_devolucao(v):
+    """E-mail devolvido (bounce) em 7 dias por frente; frente sem e-mail na semana fica de fora."""
+    out = []
+    for nome, chave in FRENTES_BRENDA:
+        enviados, devolvidos = int(v(f"brenda_{chave}_email_envios_7d")), int(v(f"brenda_{chave}_email_devolvidos_7d"))
+        if not enviados:
+            continue
+        agir = enviados >= MIN_DEVOLUCAO and devolvidos > enviados * MAX_DEVOLUCAO
+        out.append([f"Brenda: e-mails devolvidos ({nome})",
+                    f"{dp.num_br(devolvidos)} de {dp.num_br(enviados)} em 7 dias ({dp.pct_br(dp.taxa(devolvidos, enviados))})",
+                    f"mais de {MAX_DEVOLUCAO:.0%} ({MIN_DEVOLUCAO}+ e-mails)", situacao(agir)])
+    return out
+
+
+def linhas_whatsapp(v):
+    """Vagas de WhatsApp que o plano gastou com numero que o n8n marcou sem WhatsApp (`enviado_n8n`)."""
+    gastas, sem_numero = int(v("brenda_whatsapp_vagas_7d")), int(v("brenda_whatsapp_sem_numero_7d"))
+    if not gastas:
+        return []
+    return [["Brenda: vagas de WhatsApp gastas com numero sem WhatsApp",
+             f"{dp.num_br(sem_numero)} de {dp.num_br(gastas)} vagas em 7 dias",
+             f"mais de {MAX_ZAP_SEM_NUMERO:.0%} das vagas", situacao(sem_numero > gastas * MAX_ZAP_SEM_NUMERO)]]
+
+
+def linhas_primeira_fila(v):
+    falhas, tentativas = int(v("pf_prospeccao_falhas_7d")), int(v("pf_prospeccao_tentativas_7d"))
+    cliques, conversas = int(v("pf_cliques_30d")), int(v("pf_conversas_30d"))
+    return [["Primeira Fila: e-mails de prospeccao que falharam", f"{dp.num_br(falhas)} de "
+             f"{dp.num_br(tentativas)} tentativas em 7 dias", "mais de 0", situacao(falhas > 0)],
+            ["Primeira Fila: quem clica num espaco do guia e abre conversa com o anfitriao (desde 17/11)",
+             f"{dp.num_br(conversas)} {'conversa' if conversas == 1 else 'conversas'} em {dp.num_br(cliques)} cliques",
+             "menos de 1% dos cliques", situacao(cliques >= 30 and conversas * 100 < cliques)]]
+
+
+def linhas_alerta(v, r):
+    """[o que olhar, agora, dispara quando, situacao]: Brenda por frente e canal, Incentivador, Plataforma,
+    Primeira Fila."""
+    out = linhas_brenda(v, r) + linhas_devolucao(v) + linhas_whatsapp(v)
     for nome, chave, limite, quando in ALERTAS:
         n = int(v(chave))
-        out.append([nome, dp.num_br(n), quando, "Agir" if n > limite else "Em dia"])
-    cliques, conversas = int(v("pf_cliques_30d")), int(v("pf_conversas_30d"))
-    out.append(["Primeira Fila: quem clica num espaco do guia e abre conversa com o anfitriao (desde 17/11)",
-                f"{dp.num_br(conversas)} {'conversa' if conversas == 1 else 'conversas'} em {dp.num_br(cliques)} cliques", "menos de 1% dos cliques",
-                "Agir" if cliques >= 30 and conversas * 100 < cliques else "Em dia"])
-    return sorted(out, key=lambda l: l[-1] != "Agir")
+        out.append([nome, dp.num_br(n), quando, situacao(n > limite)])
+    return sorted(out + linhas_primeira_fila(v), key=lambda l: l[-1] != "Agir")
 
 
 def chaves_usadas():
     """Toda chave do resumo que a Visao Geral le (para o aviso de numero velho)."""
     chaves = {e[1] for *_, etapas in PRODUTOS for e in etapas} | {c for _, c, *_ in ALERTAS}
-    chaves |= {f"brenda_{c}_{s}" for _, c in FRENTES_BRENDA for s in ("dias_sem_envio", "envios_7d", "envios_7d_antes")}
+    sufixos = ("dias_sem_envio", "envios_7d", "envios_7d_antes")
+    chaves |= {f"brenda_{f}_{s}" for _, f in FRENTES_BRENDA for s in sufixos}
+    chaves |= {f"brenda_{f}_{c}_{s}" for _, f in FRENTES_BRENDA for _, c in CANAIS_BRENDA
+               for s in sufixos + ("envios_30d",)}
+    chaves |= {f"brenda_{f}_email_devolvidos_7d" for _, f in FRENTES_BRENDA}
     return chaves | {"plataforma_aptos", "comunidade_membros", "incentivador_pipeline_reuniao",
-                     "aprovai_mrr", "pf_comissao_mes", "pf_cliques_30d", "pf_conversas_30d"}
+                     "aprovai_mrr", "pf_comissao_mes", "pf_cliques_30d", "pf_conversas_30d",
+                     "brenda_whatsapp_vagas_7d", "brenda_whatsapp_sem_numero_7d",
+                     "pf_prospeccao_falhas_7d", "pf_prospeccao_tentativas_7d"}
 
 
 def montar_painel(r, agora, velhas=()):

@@ -2,9 +2,11 @@
 Canal Incentivador -> aba `Incentivador` (junta as antigas `SDR Incentivador` e
 `Disparo Incentivador`).
 
-Funil por lead: disparo da Brenda -> clicou ou respondeu -> foi a agenda -> card
-no HubSpot -> reuniao ou alem (estagio ATUAL do card, ao vivo no HubSpot). Cada
-etapa conta quem chegou PELO MENOS ate ela, entao o funil nunca sobe.
+Funil por lead: disparo da Brenda -> clicou ou respondeu -> reuniao ou alem (estagio
+ATUAL do card, ao vivo no HubSpot). Ao lado, o funil da agenda: clicou em agendar
+(inclui o robo do e-mail corporativo) -> visitou fora dos 15 min do envio -> pediu
+horario -> compareceu. Clique nao e agendamento. Cada etapa conta quem chegou PELO
+MENOS ate ela, entao o funil nunca sobe.
 
 PII: nome/e-mail/telefone nunca saem do banco; o raw publica lead_id em hash.
 Rodar local: python sync_incentivador.py --dry-run
@@ -12,50 +14,71 @@ Rodar local: python sync_incentivador.py --dry-run
 
 import argparse
 import datetime
+import unicodedata
 
 import sync
 import dashboard_painel as dp
 import hubspot_incentivador as hub
 import painel_filtros as fl
 import sdr_automatize as sdra
-from painel_filtros import F
 
 ABA = "Incentivador"
 SEMANAS = 10
+# Rodada 2 de 11/12: 168 de 169 visitas a agenda desde 01/10 vieram ate 10 min depois do envio, todas de
+# computador (robo de seguranca do e-mail corporativo), e nenhum lead real pediu horario. Clique em agendar
+# nao e agendamento: o funil da agenda separa o clique (com robo), a visita fora da janela de 15 min do envio
+# (mesmo corte da regra `agenda_sinal_real` da Automatize), o pedido de horario e o comparecimento.
+CLICOU_AGENDAR = "Clicou em agendar (inclui robo de e-mail)"
+VISITA_REAL = "Visitou a agenda fora da janela de 15 min do envio"
+FUNIL_AGENDA = [(CLICOU_AGENDAR, "clicou_agendar"), (VISITA_REAL, "visita_real"),
+                ("Pediu horario", "pediu_horario"), ("Compareceu", "compareceu")]
 BASE = fl.Base("base_incentivador", [("canal", "Canal", fl.TODOS), ("fonte", "Fonte", fl.TODAS)], [
     ("disparados", "Disparados"), ("entregues", "Entregues"), ("abriram", "Abriram"),
-    ("engajaram", "Clicaram ou responderam"), ("agenda", "Foram a agenda"), ("card", "Card no HubSpot"),
-    ("reuniao", "Tiveram reuniao"), ("ganho", "Ganho")])
-# A Automatize cria o card no HubSpot sozinha quando o lead abre a agenda: "card" nao e conversao,
-# entao agenda e card viram uma etapa so (a base guarda as duas colunas para conferencia).
-ETAPA_AGENDA = "Abriram a agenda"
+    ("engajaram", "Clicaram ou responderam")] + [(k, n) for n, k in FUNIL_AGENDA] + [
+    ("card", "Card no HubSpot"), ("reuniao", "Tiveram reuniao"), ("ganho", "Ganho")])
+# Reuniao vem do HubSpot (resposta, WhatsApp ou agenda), nao so da agenda: fica no funil principal.
 FUNIL_VIVO = [("Disparados", "disparados"), ("Entregues", "entregues"), ("Abriram", "abriram"),
-              ("Clicaram ou responderam", "engajaram"), (ETAPA_AGENDA, "agenda"),
-              ("Tiveram reuniao", "reuniao"), ("Ganho", "ganho")]
+              ("Clicaram ou responderam", "engajaram"), ("Tiveram reuniao", "reuniao"), ("Ganho", "ganho")]
 CANAIS = ["E-mail", "WhatsApp", "E-mail + WhatsApp"]
 
 CONSULTA_CARDS = "select lead_id, deal_id from dados.hubspot_cards where deal_id is not null"
 
+# foi_agenda = clique em agendar, visita marcada ou card (legado; inclui o robo). As 4 ultimas sao o funil da agenda.
 HEADER_RAW = ["lead_id_hash", "primeiro_disparo", "canais", "engajou", "foi_agenda", "card_hubspot",
-              "reuniao_ou_alem", "estagio_atual", "bounce"]
+              "reuniao_ou_alem", "estagio_atual", "bounce", "clicou_agendar", "visita_fora_15min",
+              "pediu_horario", "compareceu"]
 
 
-def completar(leads, cards_por_lead, estagios, passou=None):
-    """Marca card/reuniao pelo HubSpot e torna as etapas cumulativas.
+def etapas_agenda(lead_id, l, visitas_reais):
+    """Funil da agenda cumulativo: comparecer implica ter pedido horario, que implica ter visitado, que implica
+    ter clicado (a visita pode vir de um link do WhatsApp, sem clique no e-mail)."""
+    compareceu = bool(l.get("compareceu"))
+    pediu = bool(l.get("pediu_horario")) or compareceu
+    visita = lead_id in visitas_reais or pediu
+    return {"clicou_agendar": bool(l.get("clicou_agendar")) or visita, "visita_real": visita,
+            "pediu_horario": pediu, "compareceu": compareceu}
+
+
+def completar_lead(lead_id, l, deal, estagios, passou, visitas_reais):
+    estagio = estagios.get(deal) if deal else None
+    card = l["card"] or deal is not None
+    agenda = etapas_agenda(lead_id, l, visitas_reais)
+    legado = l["agenda"] or card
+    engajou = l["clicou"] or l["respondeu"] or legado or agenda["clicou_agendar"]
+    return dict(l, **agenda, card=card, estagio=estagio, agenda=legado, engajou=engajou,
+                abriu=l["abriu"] or engajou, ganho=estagio in hub.GANHO_OU_ALEM,
+                reuniao=estagio in hub.BEYOND_REUNIAO or bool(deal and passou.get(deal)))
+
+
+def completar(leads, cards_por_lead, estagios, passou=None, visitas_reais=frozenset()):
+    """Marca card/reuniao pelo HubSpot, a visita fora da janela do robo e torna as etapas cumulativas.
+    Devolve leads novos (a entrada nao muda).
 
     Reuniao = o card PASSOU por reuniao ou alem em algum momento (historico do dealstage): o card
     que teve reuniao e depois foi perdido nao some do funil."""
     passou = passou or {}
-    for lead_id, l in leads.items():
-        deal = cards_por_lead.get(lead_id)
-        l["card"] |= deal is not None
-        l["estagio"] = estagios.get(deal) if deal else None
-        l["reuniao"] = l["estagio"] in hub.BEYOND_REUNIAO or bool(deal and passou.get(deal))
-        l["ganho"] = l["estagio"] in hub.GANHO_OU_ALEM
-        l["agenda"] |= l["card"]
-        l["engajou"] = l["clicou"] or l["respondeu"] or l["agenda"]
-        l["abriu"] = l["abriu"] or l["engajou"]
-    return leads
+    return {lead_id: completar_lead(lead_id, l, cards_por_lead.get(lead_id), estagios, passou, visitas_reais)
+            for lead_id, l in leads.items()}
 
 
 def linhas_base(leads):
@@ -63,8 +86,8 @@ def linhas_base(leads):
     return BASE.agregar(
         (l["dia"], {"canal": sdra.canal_do_lead(l["canais"]), "fonte": l.get("fonte")},
          {"disparados": 1, "entregues": l["abriu"] or not l["bounce"], "abriram": l["abriu"],
-          "engajaram": l["engajou"], "agenda": l["agenda"], "card": l["card"], "reuniao": l["reuniao"],
-          "ganho": l.get("ganho", False)})
+          "engajaram": l["engajou"], **{k: l.get(k, False) for _, k in FUNIL_AGENDA}, "card": l["card"],
+          "reuniao": l["reuniao"], "ganho": l.get("ganho", False)})
         for l in leads.values())
 
 
@@ -73,9 +96,12 @@ def funil(leads):
     return [
         ("Disparados", len(v)),
         ("Clicaram ou responderam", sum(l["engajou"] for l in v)),
-        (ETAPA_AGENDA, sum(l["agenda"] for l in v)),
         ("Tiveram reuniao", sum(l["reuniao"] for l in v)),
     ]
+
+
+def funil_agenda(leads):
+    return [(nome, sum(bool(l.get(k)) for l in leads.values())) for nome, k in FUNIL_AGENDA]
 
 
 DIAS_PARADO = 7  # card em aberto ha mais que isso no mesmo estagio conta como parado
@@ -141,17 +167,14 @@ def montar_painel(leads, hs, agora, executivos=(), envios=None, sem_contato=0):
         return flt.soma_p(etapa, "A"), flt.soma_p(etapa, "B")
 
     p.linha(fl.CartaoVivo("Leads disparados", *ab("disparados")),
-            fl.CartaoVivo("Clicaram ou responderam", *ab("engajaram")),
-            fl.CartaoVivo("Abriram a agenda", *ab("agenda")),
-            fl.CartaoVivo("Viraram card no HubSpot", *ab("card")),
+            fl.CartaoVivo("Clicaram em agendar (com robo)", *ab("clicou_agendar")),
+            fl.CartaoVivo("Visitaram fora dos 15 min do envio", *ab("visita_real")),
+            fl.CartaoVivo("Pediram horario", *ab("pediu_horario")),
             fl.CartaoVivo("Reunioes (contatos deste periodo)", *ab("reuniao")))
-    d, e, ag, r = (flt.soma_p(k) for k in ("disparados", "engajaram", "agenda", "reuniao"))
     p.linha(fl.FunilVivo("Do disparo ao ganho (periodo A)", flt, FUNIL_VIVO, altura=360,
-                         subtitulo="% sobre os contatados · abrir a agenda nao e reuniao marcada: so conta a reuniao que aconteceu"),
-            fl.RoscaViva("Onde cada lead do periodo A parou", [
-                ("Sem resposta", F(f"{d}-{e}")), ("Engajou sem agenda", F(f"{e}-{ag}")),
-                ("Agenda sem reuniao", F(f"{ag}-{r}")),
-                ("Tiveram reuniao", F(r))], altura=360))
+                         subtitulo="% sobre os contatados · reuniao = card do HubSpot que chegou a reuniao"),
+            fl.FunilVivo("Agenda: do clique ao comparecimento (periodo A)", flt, FUNIL_AGENDA, altura=360,
+                         subtitulo="Clique nao e agendamento: ate 15 min do envio e o robo do e-mail corporativo"))
     if executivos:
         cards = sum(r[1] for r in executivos)
         sem_dono = next((r[1] for r in executivos if r[0] == SEM_DONO), 0)
@@ -172,14 +195,15 @@ def montar_painel(leads, hs, agora, executivos=(), envios=None, sem_contato=0):
     p.linha(fl.por_dimensao("Por fonte do lead no periodo A", flt, "fonte",
                             BASE.opcoes(linhas, "fonte", desde=recentes) or fontes[:1], [
         ("Disparados", "soma", "disparados"), ("Engajamento", "taxa", "engajaram"),
-        ("Abriram a agenda", "soma", "agenda"), ("Reunioes", "soma", "reuniao"),
+        ("Pediram horario", "soma", "pediu_horario"), ("Reunioes", "soma", "reuniao"),
         ("Disparo ate reuniao", "taxa", "reuniao")], gradiente=[1, 5], cabecalho_dim="Fonte"))
     p.linha(dp.Serie("Pipeline Incentivador no HubSpot (foto de hoje, sem filtro)",
                      ["Quem trabalha", "Negocios no pipeline", "Tiveram reuniao"], pipeline_hubspot(hs), tipo="BAR",
                      subtitulo="Todo o pipeline, nao so os leads da Brenda"))
     etapas = funil(leads)
-    resumo = {"incentivador_disparados": etapas[0][1], "incentivador_engajaram": etapas[1][1],
-              "incentivador_agenda": etapas[2][1],  # abriram a agenda (etapa 3 do funil), nao cards
+    agenda = dict(zip(("incentivador_clicou_agendar", "incentivador_visita_real", "incentivador_pediu_horario",
+                       "incentivador_compareceu"), (n for _, n in funil_agenda(leads))))
+    resumo = {"incentivador_disparados": etapas[0][1], "incentivador_engajaram": etapas[1][1], **agenda,
               "incentivador_reuniao": etapas[-1][1], "incentivador_pipeline_reuniao": len(hs["rows"]),
               # mesmo numero do cartao "Cards que chegaram a reuniao" (por card, inclui lead fora da base de envios)
               "incentivador_cards_reuniao": sum(r[5] for r in executivos) if executivos else etapas[-1][1],
@@ -192,7 +216,8 @@ def montar_raw(leads):
     return [[sync.hash_id(lid), l["dia"].isoformat() if l["dia"] else "", "+".join(sorted(l["canais"])),
              "sim" if l["engajou"] else "nao", "sim" if l["agenda"] else "nao", "sim" if l["card"] else "nao",
              "sim" if l["reuniao"] else "nao", hub.STAGE_LABELS.get(l["estagio"], l["estagio"] or ""),
-             "sim" if l["bounce"] else "nao"] for lid, l in leads.items()]
+             "sim" if l["bounce"] else "nao"] + ["sim" if l.get(k) else "nao" for _, k in FUNIL_AGENDA]
+            for lid, l in leads.items()]
 
 
 def separar_cards(pares):
@@ -206,6 +231,33 @@ def separar_cards(pares):
     return ligados, [deal for lead, deal in pares if lead is None]
 
 
+def primeiro_nome(texto):
+    t = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().strip().lower()
+    return t.split()[0] if t else ""
+
+
+def _emails(donos):
+    return {(o.get("email") or "").strip().lower() for o in donos} - {""}
+
+
+def executivos_fora(agenda, ativos, arquivados=()):
+    """Executivos ativos da agenda (a agenda os sugere ao lead e o card vai para eles) sem usuario ATIVO no HubSpot.
+
+    Casa pelo e-mail (em memoria, nunca sai daqui): e-mail de usuario ativo = ok; de usuario arquivado = saiu.
+    Sem e-mail ou com e-mail que o HubSpot nao conhece, casa pelo primeiro nome, um prefixo do outro (apelido e
+    nome). Em 11/12: os dois executivos ativos na agenda tinham sido arquivados no HubSpot em 02/12."""
+    em_ativos, em_arquivados = _emails(ativos), _emails(arquivados) - _emails(ativos)
+    nomes = {primeiro_nome(o.get("firstName")) for o in ativos} - {""}
+
+    def tem_usuario(nome, email):
+        e = (email or "").strip().lower()
+        if e in em_ativos or e in em_arquivados:
+            return e in em_ativos
+        n = primeiro_nome(nome)
+        return bool(n) and any(m.startswith(n) or n.startswith(m) for m in nomes)
+    return sum(1 for _, nome, email in agenda if not tem_usuario(nome, email))
+
+
 def coletar():
     conn = sdra.conectar()
     try:
@@ -213,6 +265,8 @@ def coletar():
         cur = conn.cursor()
         cur.execute(CONSULTA_CARDS)
         pares = cur.fetchall()
+        visitas_reais = sdra.leads_visita_real(conn)
+        agenda = sdra.agenda_executivos_ativos(conn)
     finally:
         conn.close()
     cards_por_lead, sem_contato = separar_cards(pares)
@@ -220,7 +274,7 @@ def coletar():
         print(f"[AVISO] {len(sem_contato)} card(s) sem contato ligado no banco da Automatize: contam como card e "
               "reuniao da Brenda, fora do funil por disparo")
     cards = hub.cards_ao_vivo(list(cards_por_lead.values()) + sem_contato)
-    return envios, cards_por_lead, cards, len(sem_contato)
+    return envios, cards_por_lead, cards, len(sem_contato), visitas_reais, agenda
 
 
 def main():
@@ -232,14 +286,17 @@ def main():
 
     agora = datetime.datetime.now(sync.BRT)
     print("Banco do SDR Brada (so incentivador) + estagios ao vivo...")
-    envios, cards_por_lead, cards, sem_contato = coletar()
+    envios, cards_por_lead, cards, sem_contato, visitas_reais, agenda = coletar()
     estagios = {d: c["estagio"] for d, c in cards.items()}
     passou = {d: c.get("passou_reuniao", False) for d, c in cards.items()}
-    leads = completar(sdra.por_lead(envios), cards_por_lead, estagios, passou)
+    leads = completar(sdra.por_lead(envios), cards_por_lead, estagios, passou, visitas_reais)
     executivos = por_executivo(cards, hub.nomes_donos(), agora.date())
     for r in executivos:
         print("  ", r)
     print("  funil:", funil(leads))
+    print("  agenda:", funil_agenda(leads))
+    fora = executivos_fora(agenda, hub.donos(), hub.donos(arquivados=True))
+    print(f"  agenda: {len(agenda)} executivo(s) ativo(s), {fora} sem usuario ativo no HubSpot")
     print("Pipeline Incentivador no HubSpot...")
     hs = hub.coletar()
     print(f"  {hs['total_automatize']} Automatize | {hs['total_executivo']} Executivo | {len(hs['rows'])} reuniao+")
@@ -249,6 +306,7 @@ def main():
     sync.pii_guard(tabs)
     print("pii_guard: OK (zero hits)")
     painel, resumo, linhas = montar_painel(leads, hs, agora, executivos, envios, sem_contato)
+    resumo = dict(resumo, incentivador_agenda_exec_fora=fora)
 
     if args.dry_run:
         print("--dry-run: nada escrito.", resumo)

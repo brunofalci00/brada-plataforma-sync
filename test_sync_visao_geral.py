@@ -22,6 +22,9 @@ def _resumo():
     }
     for chave, dias in (("incentivador", 6), ("elaboracao", 0), ("plataforma", 1)):
         r[f"brenda_{chave}_dias_sem_envio"], r[f"brenda_{chave}_envios_7d"] = dias, 10
+        r[f"brenda_{chave}_email_envios_7d"], r[f"brenda_{chave}_email_devolvidos_7d"] = 10, 0
+    r.update(brenda_whatsapp_vagas_7d=0, brenda_whatsapp_sem_numero_7d=0, incentivador_agenda_exec_fora=0,
+             pf_prospeccao_falhas_7d=0, pf_prospeccao_tentativas_7d=0)
     return r
 
 
@@ -158,3 +161,73 @@ def test_resumo_traz_a_semana_anterior():
     envios = [{"modalidade": sdr.APTOS, "dia": hoje - datetime.timedelta(days=d)} for d in (1, 8, 9, 13, 14, 20)]
     out = ed.resumo_saude(envios, hoje)
     assert out["brenda_plataforma_envios_7d"] == 1 and out["brenda_plataforma_envios_7d_antes"] == 3
+
+
+def _alertas(r):
+    return {l[0]: l for l in vg.linhas_alerta(lambda k: r.get(k, 0), r)}
+
+
+def _canal(r, frente, canal, dias, sete, antes, trinta):
+    r.update({f"brenda_{frente}_{canal}_dias_sem_envio": dias, f"brenda_{frente}_{canal}_envios_7d": sete,
+              f"brenda_{frente}_{canal}_envios_7d_antes": antes, f"brenda_{frente}_{canal}_envios_30d": trinta})
+    return r
+
+
+def test_email_parado_vira_agir_mesmo_com_o_whatsapp_disparando():
+    """11/12: o e-mail da Elaboracao parou em 02/12; o alerta por frente seguia "Em dia" porque o WhatsApp saia."""
+    r = {"brenda_elaboracao_dias_sem_envio": 0, "brenda_elaboracao_envios_7d": 5}
+    _canal(r, "elaboracao", "email", 7, 0, 7, 157)
+    _canal(r, "elaboracao", "whatsapp", 0, 5, 4, 28)
+    alerta = _alertas(r)
+    assert alerta["Brenda: e-mail para Elaboracao"][-1] == "Agir"
+    assert "7 dias uteis sem envio" in alerta["Brenda: e-mail para Elaboracao"][1]
+    assert alerta["Brenda: WhatsApp para Elaboracao"][-1] == "Em dia"
+    assert "Brenda: disparos para Elaboracao" not in alerta
+
+
+def test_canal_sem_envio_em_30_dias_e_desligado_e_frente_inteira_parada_vira_uma_linha():
+    r = {"brenda_plataforma_dias_sem_envio": 0, "brenda_incentivador_dias_sem_envio": 40}
+    _canal(r, "plataforma", "email", 0, 70, 65, 300)
+    _canal(r, "plataforma", "whatsapp", 50, 0, 0, 0)
+    _canal(r, "incentivador", "email", 40, 0, 0, 0)
+    alerta = _alertas(r)
+    assert "Brenda: WhatsApp para Plataforma" not in alerta and alerta["Brenda: e-mail para Plataforma"][-1] == "Em dia"
+    assert alerta["Brenda: disparos para Incentivador"][-1] == "Agir"
+
+
+def test_devolucao_acima_de_5_por_cento_em_7_dias():
+    r = {"brenda_incentivador_email_envios_7d": 70, "brenda_incentivador_email_devolvidos_7d": 6,
+         "brenda_plataforma_email_envios_7d": 70, "brenda_plataforma_email_devolvidos_7d": 3,
+         "brenda_elaboracao_email_envios_7d": 10, "brenda_elaboracao_email_devolvidos_7d": 2}
+    alerta = _alertas(r)
+    inc = alerta["Brenda: e-mails devolvidos (Incentivador)"]
+    assert inc[-1] == "Agir" and inc[1] == "6 de 70 em 7 dias (8,6%)" and inc[2] == "mais de 5% (20+ e-mails)"
+    assert alerta["Brenda: e-mails devolvidos (Plataforma)"][-1] == "Em dia"
+    assert alerta["Brenda: e-mails devolvidos (Elaboracao)"][-1] == "Em dia"  # 10 e-mails: taxa engana
+
+
+def test_frente_sem_email_na_semana_nao_tem_linha_de_devolucao():
+    assert not any("devolvidos" in k for k in _alertas({}))
+
+
+def test_vagas_de_whatsapp_gastas_com_numero_sem_whatsapp():
+    alerta = _alertas({"brenda_whatsapp_vagas_7d": 25, "brenda_whatsapp_sem_numero_7d": 13})
+    linha = alerta["Brenda: vagas de WhatsApp gastas com numero sem WhatsApp"]
+    assert linha[1:] == ["13 de 25 vagas em 7 dias", "mais de 20% das vagas", "Agir"]
+    assert not any(k.startswith("Brenda: vagas") for k in _alertas({"brenda_whatsapp_vagas_7d": 0}))
+
+
+def test_agenda_com_executivo_que_saiu_e_prospeccao_da_pf_falhando():
+    alerta = _alertas({"incentivador_agenda_exec_fora": 2, "pf_prospeccao_falhas_7d": 23,
+                       "pf_prospeccao_tentativas_7d": 23})
+    assert alerta["Incentivador: agenda sugere executivo que saiu do HubSpot"][1:] == ["2", "mais de 0", "Agir"]
+    pf = alerta["Primeira Fila: e-mails de prospeccao que falharam"]
+    assert pf[1:] == ["23 de 23 tentativas em 7 dias", "mais de 0", "Agir"]
+
+
+def test_chaves_novas_de_saude_estao_nas_usadas():
+    usadas = vg.chaves_usadas()
+    for k in ("brenda_elaboracao_email_dias_sem_envio", "brenda_elaboracao_whatsapp_envios_30d",
+              "brenda_incentivador_email_devolvidos_7d", "brenda_whatsapp_sem_numero_7d",
+              "incentivador_agenda_exec_fora", "pf_prospeccao_falhas_7d"):
+        assert k in usadas

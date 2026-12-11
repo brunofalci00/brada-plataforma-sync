@@ -39,6 +39,7 @@ Rodar local:
 ```
 python sync_aprovai.py --dry-run
 python sync_incentivador.py --dry-run
+python explorar_disparos.py --dry-run   # so o banco do SDR: imprime fila e resumo de saude, nao abre a planilha
 ```
 Secrets adicionais: `ASAAS_APROVAI_API_KEY` (local: `~/.brada-secrets/asaas-aprovai.env`),
 `COMUNIDADE_SA_JSON` (local: `~/.brada-secrets/comunidade-dashboard-sa.json` - conta dashboard-leitura,
@@ -111,3 +112,6 @@ Secrets do repo (Settings -> Secrets and variables -> Actions):
 - Banco do SDR: `cadastro_em` e `card_hubspot_em` so contam quando caem no dia do envio ou depois. Em 13/11, 3 dos 4 "cadastros" da elaboracao e 5 dos 52 dos aprovados eram de quem ja tinha conta antes do e-mail.
 - Funil do site do AprovAI: `lead_captured` com CPF preenchido e invalido e teste e nao conta (o unico lead ate 13/11 tinha CPF 1234567890).
 - Filtros por aba: `painel_filtros.py` (motor) — NAO confundir com `filtros.py`, que e das reguas de e-mail. Cada aba com filtro publica uma `base_<aba>` escondida (dia + dimensoes + etapas, sem PII) ANTES do painel; o painel abre com `dp.Controles` e os blocos vivos sao SUMIFS sobre a base. Funil de SDR conta o lead uma vez, na data do 1o disparo; cadastro/card/reuniao sao o estado de hoje desse lead. Bloco "foto de hoje" nao filtra e diz isso no titulo.
+- Agenda do Incentivador: clique em agendar NAO e agendamento. Ate 15 min depois do envio quem abre o link e o robo de seguranca do e-mail corporativo (11/12: 168 de 169 visitas desde 01/10). O funil da agenda separa clique (com robo), visita fora da janela de 15 min (`dados.agenda_visitas`, mesmo corte da regra `agenda_sinal_real` da Automatize), pedido de horario e comparecimento; reuniao continua vindo do HubSpot.
+- `plano_disparo.status = enviado_n8n` nao e envio nem fila: no WhatsApp e numero que o n8n descartou por nao ter WhatsApp; no e-mail (19 a 22/11) a vaga voltou ao plano. O envio real esta so em `dados.envios`.
+- Alertas de saude da Visao Geral: Brenda por frente E canal (canal em uso = envio em 30 dias), e-mail devolvido acima de 5% em 7 dias, vagas de WhatsApp gastas com numero sem WhatsApp, executivo ativo na agenda sem usuario ativo no HubSpot (casa pelo e-mail em memoria; sem e-mail, pelo primeiro nome) e e-mail de prospeccao da Primeira Fila falhando.
