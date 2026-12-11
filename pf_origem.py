@@ -9,9 +9,11 @@ origem desde 19/11; conta mais antiga sai como "Sem utm". Cada conta entra na da
 hoje, entao o periodo A/B do topo escolhe as contas pela data de entrada.
 
 Anuncio no guia = mesmo criterio do site (lib/venues.ts): com foto, nao pausado, nao oculto pela checagem, fora do
-periodo sem busca, aprovado (aprovacao nula = anuncio de antes da regra de 01/12), dono sem bloqueio e fora da lista de
-ocultos do site. `GUIA` e o unico lugar desse criterio: vira o CTE `no_guia` da BASE do sync e vale para a aba toda.
-Falta so a suspensao pela equipe (`venues.suspenso_equipe`), que a view dados.espacos nao expoe.
+periodo sem busca, aprovado (aprovacao nula = anuncio de antes da regra de 01/12), nao suspenso pela equipe, dono sem
+bloqueio e fora da lista de ocultos do site. `GUIA` e o unico lugar desse criterio: vira o CTE `no_guia` da BASE do sync
+e vale para a aba toda. A view dados.espacos nao expoe `venues.suspenso_equipe`; o historico dados.revisoes_anuncios
+expoe (lib/servidor/suspensao.ts): suspenso = tem 'suspenso_equipe' sem 'liberado_equipe' depois ('corrigido_anfitriao'
+nao devolve ao guia, so a liberacao da equipe).
 
 Regra unica de origem (decisao do Bruno, 11/12): origem = link usado no cadastro (ultimo toque, o utm gravado na conta).
 O Hunter entra tambem como toque de apoio, contado a parte: conta que o Hunter marcou como cadastrada (pelo link ou pelo
@@ -33,6 +35,8 @@ CLIQUE_META = "Anuncio da Meta (clique)"
 # utm meta sem fbclid = link do funil comercial (Gui, 07/12); utm comercial = link da Kim. Um rotulo so (11/12).
 LINK_COMERCIAL = "Link do comercial (cupom LEAD)"
 HUNTER_WHATSAPP, HUNTER_EMAIL = "Hunter (WhatsApp)", "Hunter (e-mail)"  # link do Hunter: utm_medium=disparo
+# E-mail aos produtores (SALIC) usa a mesma utm do Hunter; so a campanha separa (lib/email-prospeccao.ts da PF).
+CAMPANHA_PRODUTOR, PROSPECCAO_PRODUTOR = "salic_produtor", "Prospeccao de produtores (e-mail)"
 # Pedro (08/12) achou que o filtro mexia nos cartoes do topo: o rotulo diz que vale so para os blocos de contas.
 ROTULO_FILTRO = "Origem (só blocos de contas)"
 AVISO_FILTRO = "o filtro Origem vale só para os blocos de contas de anfitrião, não para os cartões do topo"
@@ -43,6 +47,10 @@ GUIA = f"""not coalesce(e.pausado, false) and not coalesce(e.revisao_oculto, fal
            and coalesce(e.aprovacao, 'aprovado') = 'aprovado'
            and e.protocol <> all(%(ocultos)s)
            and exists (select 1 from dados.fotos_espacos f where f.venue_id = e.id)
+           and not exists (select 1 from dados.revisoes_anuncios s where s.venue_id = e.id
+                           and s.resultado = 'suspenso_equipe'
+                           and not exists (select 1 from dados.revisoes_anuncios l where l.venue_id = e.id
+                                           and l.resultado = 'liberado_equipe' and l.em > s.em))
            and not exists (select 1 from dados.perfis b where b.id = e.owner_id
                            and b.bloqueio_status in ('pendente', 'bloqueado'))"""
 
@@ -52,7 +60,8 @@ _ACEITE = """exists (select 1 from dados.aceites_termos a where a.perfil = '{per
 
 # Usa as CTEs de sync_primeira_fila.BASE (perfis_reais, espacos_reais e no_guia, ja sem os perfis de teste).
 CONSULTA = f"""
-    select (p.created_at at time zone '{TZ}')::date, o.utm_source, o.utm_medium, coalesce(o.clique_anuncio, false),
+    select (p.created_at at time zone '{TZ}')::date, o.utm_source, o.utm_medium, o.utm_campaign,
+           coalesce(o.clique_anuncio, false),
            coalesce(o.email_confirmado, true), left(p.id::text, 8),
            (select count(*) from espacos_reais e where e.owner_id = p.id),
            (select count(*) from espacos_reais e where e.owner_id = p.id
@@ -97,9 +106,10 @@ FUNIL = [("Contas criadas", "conta")] + [(r, k) for k, r in PASSOS] + [("Fizeram
 CAB_LISTA = ["Conta", "Entrou", "Origem", "Espacos", "Onde parou"]
 
 
-def origem(utm_source, clique, utm_medium=None):
+def origem(utm_source, clique, utm_medium=None, utm_campaign=None):
     """Ultimo toque: o utm gravado no cadastro. Clique no anuncio (fbclid) so vence quando o utm e da Meta ou falta."""
     s, m = (utm_source or "").strip().lower(), (utm_medium or "").strip().lower()
+    c = (utm_campaign or "").strip().lower()
     if not s:
         return CLIQUE_META if clique else SEM_UTM
     if s in META:
@@ -109,7 +119,7 @@ def origem(utm_source, clique, utm_medium=None):
     if m == "disparo" and s == "whatsapp":
         return HUNTER_WHATSAPP
     if m == "disparo" and s in ("email", "e-mail"):
-        return HUNTER_EMAIL
+        return PROSPECCAO_PRODUTOR if c == CAMPANHA_PRODUTOR else HUNTER_EMAIL
     if s in ("ig", "instagram"):
         return "Instagram"
     if s == "whatsapp":
@@ -156,10 +166,10 @@ def _etapas(email, n, anfitriao, hospede, reservou, hunter, origem_conta):
 
 
 def _registros(consulta):
-    """consulta: (dia, utm_source, utm_medium, clique, email, conta, 8 contagens, protocolos, aceite anfitriao,
-    aceite hospede, reservou, hunter antes)."""
-    for dia, src, medium, clique, email, conta, *n, protocolos, anfitriao, hospede, reservou, hunter in consulta:
-        o = origem(src, clique, medium)
+    """consulta: (dia, utm_source, utm_medium, utm_campaign, clique, email, conta, 8 contagens, protocolos, aceite
+    anfitriao, aceite hospede, reservou, hunter antes)."""
+    for dia, src, medium, campanha, clique, email, conta, *n, protocolos, anfitriao, hospede, reservou, hunter in consulta:
+        o = origem(src, clique, medium, campanha)
         yield dia, conta, o, _etapas(email, n, anfitriao, hospede, reservou, hunter, o), protocolos
 
 

@@ -30,6 +30,8 @@ INICIO = datetime.date(2026, 11, 17)  # pixel e API de Conversoes no ar (18/11);
 CAMPOS = "campaign_id,campaign_name,ad_id,ad_name,spend,impressions,inline_link_clicks,actions"
 CADASTRO = "complete_registration"
 VISITA = "landing_page_view"
+DIGITOS_ID = 6  # fim do id da Meta no rotulo: separa nomes iguais sem expor o id inteiro
+MAX_NOME = 60  # teto de fl.SEGURO
 
 BASE = fl.Base("base_pf_meta", [("campanha", "Campanha", fl.TODAS), ("anuncio", "Anuncio", fl.TODOS)], [
     ("investimento", "Investimento (centavos)"), ("impressoes", "Impressoes"), ("cliques", "Cliques no link"),
@@ -52,19 +54,21 @@ def _credenciais():
     return arq.get("META_ADS_READ_TOKEN"), arq.get("META_AD_ACCOUNT_ID")
 
 
-def _nome_seguro(nome, reserva):
-    """Nome no formato que pode entrar em formula (fl.seguro): tira o que nao passa e corta em 60."""
+def _nome_seguro(nome, reserva, item_id=""):
+    """Nome no formato que pode entrar em formula (fl.seguro): tira o que nao passa e corta em 60. Com id, termina nos
+    6 ultimos digitos dele: copia de campanha ou anuncio (mesmo nome ate o corte) nao soma na mesma linha do SUMIFS."""
+    sufixo = f" ({str(item_id)[-DIGITOS_ID:]})" if item_id else ""
     limpo = re.sub(r"[^\w .\-/()+]", " ", nome or "")
-    limpo = re.sub(r"\s+", " ", limpo).strip()[:60].strip()
-    return limpo if limpo and fl.seguro(limpo) else reserva.strip()
+    limpo = re.sub(r"\s+", " ", limpo).strip()[:MAX_NOME - len(sufixo)].strip()
+    return limpo + sufixo if limpo and fl.seguro(limpo + sufixo) else reserva.strip()
 
 
 def nome_anuncio(nome, ad_id=""):
-    return _nome_seguro(nome, f"anuncio {ad_id}")
+    return _nome_seguro(nome, f"anuncio {ad_id}", ad_id)
 
 
 def nome_campanha(nome, campaign_id=""):
-    return _nome_seguro(nome, f"campanha {campaign_id}")
+    return _nome_seguro(nome, f"campanha {campaign_id}", campaign_id)
 
 
 def _acao(registro, tipo):

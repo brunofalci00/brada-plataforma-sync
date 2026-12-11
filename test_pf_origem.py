@@ -9,9 +9,9 @@ D = datetime.date(2026, 12, 4)
 
 def reg(dia=D, src="meta", clique=False, email=True, conta="abcd1234", espacos=1, fotos=1, preco=1, agenda=1,
         doc=True, receb=True, guia=1, pedidos=0, protocolos="PF-2026-0001", medium="cpc", anfitriao=True,
-        hospede=False, reservou=False, hunter=False):
-    return (dia, src, medium, clique, email, conta, espacos, fotos, preco, agenda, doc, receb, guia, pedidos, protocolos,
-            anfitriao, hospede, reservou, hunter)
+        hospede=False, reservou=False, hunter=False, campanha=None):
+    return (dia, src, medium, campanha, clique, email, conta, espacos, fotos, preco, agenda, doc, receb, guia, pedidos,
+            protocolos, anfitriao, hospede, reservou, hunter)
 
 
 def test_origem_separa_clique_no_anuncio_do_link_com_utm():
@@ -32,6 +32,22 @@ def test_disparo_do_hunter_tem_rotulo_proprio_por_canal():
     assert po.origem("whatsapp", False, "disparo") == po.HUNTER_WHATSAPP == "Hunter (WhatsApp)"
     assert po.origem("email", False, "Disparo") == po.HUNTER_EMAIL == "Hunter (e-mail)"
     assert po.origem("whatsapp", False, "social") == "WhatsApp"
+    assert po.origem("email", False, "disparo", "espacos") == po.HUNTER_EMAIL
+
+
+def test_email_de_prospeccao_de_produtores_nao_e_hunter():
+    """Mesma UTM do Hunter (email/disparo); so a campanha salic_produtor separa (email-prospeccao.ts da PF)."""
+    assert po.origem("email", False, "disparo", "salic_produtor") == po.PROSPECCAO_PRODUTOR
+    assert po.origem("email", False, "disparo", "SALIC_PRODUTOR ") == po.PROSPECCAO_PRODUTOR
+    assert fl.seguro(po.PROSPECCAO_PRODUTOR)
+    assert "o.utm_campaign" in po.CONSULTA
+
+
+def test_linhas_levam_a_campanha_para_a_origem():
+    consulta = [reg(conta="a", src="email", medium="disparo", campanha="salic_produtor"),
+                reg(conta="b", src="email", medium="disparo", campanha="espacos")]
+    cab = po.BASE.cabecalho
+    assert {l[cab.index("Origem")] for l in po.linhas(consulta)} == {po.PROSPECCAO_PRODUTOR, po.HUNTER_EMAIL}
 
 
 def test_tipo_de_conta_anfitriao_exige_espaco():
@@ -123,7 +139,7 @@ def test_cartao_de_clique_no_anuncio_ignora_o_filtro_de_origem():
 
 def test_criterio_do_guia_e_um_so():
     for trecho in ("pausado", "revisao_oculto", "fora_busca_ate", "aprovacao", "%(ocultos)s", "fotos_espacos",
-                   "bloqueio_status"):
+                   "bloqueio_status", "revisoes_anuncios", "'suspenso_equipe'", "'liberado_equipe'"):
         assert trecho in po.GUIA, trecho
     assert "no_guia as" not in po.CONSULTA and "from no_guia" in po.CONSULTA  # o CTE vive na BASE do sync, para o painel inteiro usar o mesmo
 

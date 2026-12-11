@@ -75,7 +75,7 @@ PARAMS = {"teste": PERFIS_TESTE, "ocultos": pf_origem.OCULTOS_NO_SITE}
 # Cada consulta devolve UMA linha com os numeros do bloco. Ordem das colunas = chaves.
 CONSULTAS = {
     # Em revisao = fora do guia e ainda na checagem ou esperando aprovacao; o resto fora do guia e sem foto, pausado,
-    # oculto ou de dono bloqueado. As tres fatias nao se cruzam.
+    # oculto, fora da busca, suspenso pela equipe, reprovado ou de dono bloqueado. As tres fatias nao se cruzam.
     "espacos": ("""
         select count(*),
                (select count(*) from no_guia),
@@ -386,7 +386,8 @@ def montar_painel(dados, agora, web=None, meta=None):
     painel.linha(dp.Rosca("Espacos cadastrados (foto de hoje)", [
                      ("No guia", e["no_ar"]), ("Em revisao", e["em_revisao"]),
                      ("Fora do guia", e["cadastrados"] - e["no_ar"] - e["em_revisao"])],
-                          subtitulo="Fora do guia = sem foto, pausado, oculto ou dono bloqueado"),
+                          subtitulo="Fora do guia = sem foto, pausado, oculto, fora da busca, suspenso, reprovado ou"
+                                    " dono bloqueado"),
                  dp.Rosca("Anfitrioes com espaco por plano (foto de hoje)", [
                      ("Rede", a["plano_rede"]), ("Basico", a["plano_basico"]),
                      ("Sem plano", a["com_espaco"] - a["plano_rede"] - a["plano_basico"])]))
