@@ -252,3 +252,10 @@ def test_chaves_novas_de_saude_estao_nas_usadas():
               "brenda_incentivador_email_devolvidos_7d", "brenda_whatsapp_sem_numero_7d",
               "incentivador_agenda_exec_fora", "pf_prospeccao_falhas_7d"):
         assert k in usadas
+
+
+def test_prospeccao_da_pf_sem_tentativas_nao_fica_em_dia():
+    alerta = _alertas({"pf_prospeccao_falhas_7d": 0, "pf_prospeccao_tentativas_7d": 0})
+    assert "Primeira Fila: e-mails de prospeccao que falharam" not in alerta
+    assert alerta["Primeira Fila: e-mails de prospeccao"][1:] == ["sem tentativas em 7 dias", "parado ou sem leitura",
+                                                                  "Verificar"]

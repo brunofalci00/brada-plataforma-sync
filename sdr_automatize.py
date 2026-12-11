@@ -5,8 +5,10 @@ elaboracao de projeto, rumo ao AprovAI) e `aprovado_selfservice` (proponentes co
 projeto aprovado, rumo a Plataforma). Linhas `backfill-*` sao carga retroativa e
 ficam fora.
 
-PII (nome, e-mail, telefone) nunca e lida aqui: so lead_id, data, canal,
-marcas de etapa e a `origem` do lead (de onde ele veio, para a fonte).
+PII de lead (nome, e-mail, telefone) nunca e lida aqui: so lead_id, data, canal,
+marcas de etapa e a `origem` do lead (de onde ele veio, para a fonte). Unica
+excecao: agenda_executivos_ativos() le nome e e-mail dos executivos da agenda
+(funcionarios), so em memoria, para casar com os usuarios do HubSpot.
 """
 
 import datetime

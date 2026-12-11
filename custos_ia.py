@@ -39,7 +39,7 @@ PASTA_SEGREDOS = os.path.expanduser("~/.brada-secrets")
 PLATAFORMA, APROVAI, AUTOMATIZE = "Plataforma", "AprovAI", "Automatize (Brada + PF, a confirmar)"
 # (projeto Google, produto, chave do resumo, credenciais em ordem: (env com o JSON no CI, arquivo local)).
 # brada-comunidade-c1ba5: o app da Comunidade usa gemini-2.5-flash, que nao aparece la; o uso bate com os disparos
-# da Automatize (hipotese: as 2 chaves dela estao nesse projeto; o Evaristo confirma).
+# da Automatize (hipotese: as 2 chaves dela estao nesse projeto; a confirmar com o responsavel pela conta Google).
 PROJETOS = [
     ("gen-lang-client-0225656939", PLATAFORMA, "plataforma", [("FIREBASE_SERVICE_ACCOUNT_JSON", "firebase-sa.json")]),
     ("aprovai-de156", APROVAI, "aprovai", [("APROVAI_FIREBASE_SERVICE_ACCOUNT_JSON", "aprovai-sa.json"),
@@ -228,7 +228,11 @@ def coletar(agora, abrir=abrir_monitoring, buscar_credenciais=lambda candidatos,
     ini, fim = janela(agora)
     registros, lidos = [], set()
     for projeto, produto, chave, candidatos in PROJETOS:
-        infos = buscar_credenciais(candidatos, projeto)
+        try:
+            infos = buscar_credenciais(candidatos, projeto)
+        except ValueError as e:  # segredo colado com erro (JSON invalido); a mensagem nao traz o conteudo
+            print(f"[AVISO] custos de IA: {produto}: credencial invalida ({type(e).__name__}); sai como sem leitura")
+            continue
         if not infos:
             print(f"[AVISO] custos de IA: {produto} sem credencial ({' ou '.join(v for v, _ in candidatos)}); "
                   "sai como sem leitura")
@@ -237,6 +241,9 @@ def coletar(agora, abrir=abrir_monitoring, buscar_credenciais=lambda candidatos,
             linhas = _ler_com_credenciais(projeto, infos, abrir, ini, fim)
         except FalhaLeitura as e:
             print(f"[AVISO] custos de IA: {produto}: leitura falhou ({e}); sai como sem leitura")
+            continue
+        except (ValueError, KeyError) as e:  # chave privada invalida ou resposta fora do formato
+            print(f"[AVISO] custos de IA: {produto}: leitura falhou ({type(e).__name__}); sai como sem leitura")
             continue
         if linhas is None:
             print(f"[AVISO] custos de IA: {produto}: credencial sem acesso ao Monitoring do projeto; "
@@ -297,7 +304,8 @@ def resumo(registros, lidos, agora):
 # ---------- Visao Geral ----------
 
 CHAVES_VISAO_GERAL = {f"ia_{k}_{p[2]}" for p in PROJETOS for k in (
-    "custo_mes_usd", "custo_mes_anterior_usd", "custo_mes_anterior_mesmos_dias_usd", "leitura")}
+    "custo_mes_usd", "custo_mes_anterior_usd", "custo_mes_anterior_mesmos_dias_usd", "leitura")} | {
+    "ia_tokens_sem_preco_mes"}
 
 
 def ler_base(svc, spreadsheet_id):
@@ -374,7 +382,9 @@ def blocos_visao_geral(painel, r, linhas, hoje):
     painel.linha(dp.Cartao(f"IA: custo estimado no mes (US${ressalva})", total("custo_mes_usd"), FMT_USD),
                  dp.Cartao(f"IA: custo estimado no mes anterior (US${ressalva})", total("custo_mes_anterior_usd"),
                            FMT_USD))
-    painel.linha(dp.Tabela("Custos de IA por produto (estimativa pela tabela publica, sem cache nem descontos)",
+    sem_preco = dp._numero(r.get("ia_tokens_sem_preco_mes"))
+    aviso = f" · {sem_preco / 1e6:.1f} M tokens sem preco confirmado fora da soma".replace(".", ",") if sem_preco else ""
+    painel.linha(dp.Tabela("Custos de IA por produto (estimativa pela tabela publica, sem cache nem descontos)" + aviso,
                            ["Produto", "Mes atual", "Mes anterior", "Variacao (mesmos dias)", "Modelo principal",
                             "Fonte", "Ultima leitura"], linhas_tabela(r, linhas, hoje),
                            formatos=[None, FMT_USD_CENTAVOS, FMT_USD_CENTAVOS, dp.FMT_PCT, None, None, dp.FMT_DATA],

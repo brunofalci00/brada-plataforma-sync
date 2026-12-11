@@ -189,8 +189,12 @@ def linhas_whatsapp(v):
 def linhas_primeira_fila(v):
     falhas, tentativas = int(v("pf_prospeccao_falhas_7d")), int(v("pf_prospeccao_tentativas_7d"))
     cliques, conversas = int(v("pf_cliques_30d")), int(v("pf_conversas_30d"))
-    return [["Primeira Fila: e-mails de prospeccao que falharam", f"{dp.num_br(falhas)} de "
-             f"{dp.num_br(tentativas)} tentativas em 7 dias", "mais de 0", situacao(falhas > 0)],
+    prospeccao = (["Primeira Fila: e-mails de prospeccao que falharam", f"{dp.num_br(falhas)} de "
+                   f"{dp.num_br(tentativas)} tentativas em 7 dias", "mais de 0", situacao(falhas > 0)]
+                  if tentativas else
+                  ["Primeira Fila: e-mails de prospeccao", "sem tentativas em 7 dias", "parado ou sem leitura",
+                   "Verificar"])
+    return [prospeccao,
             ["Primeira Fila: quem clica num espaco do guia e abre conversa com o anfitriao (desde 17/11)",
              f"{dp.num_br(conversas)} {'conversa' if conversas == 1 else 'conversas'} em {dp.num_br(cliques)} cliques",
              "menos de 1% dos cliques", situacao(cliques >= 30 and conversas * 100 < cliques)]]

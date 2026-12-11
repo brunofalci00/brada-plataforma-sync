@@ -354,7 +354,7 @@ def montar_painel(dados, agora, web=None, meta=None):
     fh, fd, fj = fl.Filtros(ctl, BASE_HUNTER), fl.Filtros(ctl, BASE_DEMANDA), fl.Filtros(ctl, BASE_JORNADA)
     painel = dp.Painel(ABA, "Primeira Fila · do espaco captado a reserva paga",
                        f"Atualizado {agora.strftime('%d/%m/%Y %H:%M')} · banco da Primeira Fila"
-                       f" · sem os {len(PERFIS_TESTE)} perfis de teste e da equipe · cliques so desde 17/11 (1 por pessoa,"
+                       f" · sem os {len(PERFIS_TESTE)} perfis de teste listados · cliques so desde 17/11 (1 por pessoa,"
                        f" espaco e dia) · mude as células claras abaixo · {pf_origem.AVISO_FILTRO}")
     painel.linha(ctl)
     painel.linha(fl.CartaoVivo("Visitas ao site (desde 17/11)", fj.soma_p("visitas", "A"), fj.soma_p("visitas", "B")),

@@ -217,7 +217,8 @@ def blocos(painel, ctl, linhas_base, consulta):
                         [("Contas", "soma", "conta"), ("Com espaco", "soma", "espaco"),
                          ("No guia", "soma", "guia"), ("8 passos", "soma", "completos"),
                          ("% 8 passos", "taxa", "completos"), ("Com pedido", "soma", "pedidos"),
-                         ("Sem espaco", "soma", "iniciou"), ("Hunter antes", "soma", "hunter")],
+                         ("Iniciou sem espaco", "soma", "iniciou"), ("So reserva", "soma", "so_reserva"),
+                         ("Hunter antes", "soma", "hunter")],
                         cabecalho_dim="Origem"))
     tabela = lista(consulta)
     if tabela:

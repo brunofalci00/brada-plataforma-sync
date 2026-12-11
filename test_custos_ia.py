@@ -285,3 +285,23 @@ def test_cartao_sem_nenhuma_leitura_hoje_diz_isso():
     painel, _ = vg.montar_painel({}, AGORA)
     cartao = _componente(painel, "IA: custo estimado no mes (US$")
     assert cartao.titulo == "IA: custo estimado no mes (US$, sem leitura hoje)" and cartao.valor == 0
+
+
+def test_credencial_com_json_invalido_pula_o_projeto_sem_derrubar(capsys):
+    def quebra(candidatos, projeto):
+        raise ValueError("Expecting value")
+    registros, lidos = ci.coletar(AGORA, abrir=_abrir({}), buscar_credenciais=quebra)
+    assert registros == [] and lidos == set()
+    assert "credencial invalida" in capsys.readouterr().out
+
+
+def test_chave_privada_invalida_pula_o_projeto_sem_derrubar(capsys):
+    def abrir(info):
+        raise ValueError("Could not deserialize key data")
+    registros, lidos = ci.coletar(AGORA, abrir=abrir, buscar_credenciais=lambda candidatos, projeto: [{"nome": "x"}])
+    assert lidos == set() and "leitura falhou (ValueError)" in capsys.readouterr().out
+
+
+def test_contagem_de_tokens_com_11_digitos_nao_e_confundida_com_telefone():
+    assert {"tokens_entrada", "tokens_saida"} <= sync.COLUNAS_ISENTAS_DIGITOS
+    sync.pii_scan(["dia", "tokens_entrada", "tokens_saida"], [["2026-12-11", 12345678901, 12345678901]])
