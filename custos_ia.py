@@ -28,6 +28,8 @@ import painel_filtros as fl
 ABA = "base_custos_ia"
 BRT = datetime.timezone(datetime.timedelta(hours=-3))
 MONITORING = "https://monitoring.googleapis.com/"
+# A metrica de quota da entrada publica o mesmo uso em uma serie por limite (limit_name: por minuto e por minuto por
+# usuario, conferido em 11/12): agrupa tambem pelo limite e fica com o maior por dia e modelo, nunca a soma.
 METRICA_ENTRADA = "generativelanguage.googleapis.com/quota/generate_content_paid_tier_input_token_count/usage"
 METRICA_SAIDA = "generativelanguage.googleapis.com/generate_content_usage_output_token_count"
 MESES_ANTES = 3  # le o mes atual e os 3 anteriores inteiros
@@ -124,13 +126,14 @@ def _iso(dt):
 
 
 def url_serie(projeto, metrica, ini, fim, pagina=None):
-    """projects.timeSeries.list (GET), soma diaria por modelo."""
-    params = {"filter": f'metric.type="{metrica}"', "interval.startTime": _iso(ini), "interval.endTime": _iso(fim),
-              "aggregation.alignmentPeriod": "86400s", "aggregation.perSeriesAligner": "ALIGN_SUM",
-              "aggregation.crossSeriesReducer": "REDUCE_SUM", "aggregation.groupByFields": "metric.labels.model",
-              "pageSize": 100000}
+    """projects.timeSeries.list (GET), soma diaria por modelo e limite de quota (a saida nao tem limite)."""
+    params = [("filter", f'metric.type="{metrica}"'), ("interval.startTime", _iso(ini)),
+              ("interval.endTime", _iso(fim)), ("aggregation.alignmentPeriod", "86400s"),
+              ("aggregation.perSeriesAligner", "ALIGN_SUM"), ("aggregation.crossSeriesReducer", "REDUCE_SUM"),
+              ("aggregation.groupByFields", "metric.labels.model"),
+              ("aggregation.groupByFields", "metric.labels.limit_name"), ("pageSize", 100000)]
     if pagina:
-        params["pageToken"] = pagina
+        params.append(("pageToken", pagina))
     return f"{MONITORING}v3/projects/{projeto}/timeSeries?" + urllib.parse.urlencode(params)
 
 
@@ -141,20 +144,28 @@ def dia_do_ponto(fim_iso):
 
 
 def ler_metrica(get_json, projeto, metrica, ini, fim):
-    """{(dia, modelo): tokens}, sem zeros."""
-    out, pagina = {}, None
+    """{(dia, modelo): tokens}, sem zeros. Series de limites diferentes repetem o mesmo uso: conta uma vez."""
+    por_limite, pagina = {}, None
     while True:
         resp = get_json(url_serie(projeto, metrica, ini, fim, pagina))
         for serie in resp.get("timeSeries", []):
-            modelo = serie.get("metric", {}).get("labels", {}).get("model") or "sem modelo"
+            labels = serie.get("metric", {}).get("labels", {})
+            modelo, limite = labels.get("model") or "sem modelo", labels.get("limit_name", "")
             for ponto in serie.get("points", []):
                 n = int(ponto.get("value", {}).get("int64Value", 0))
                 if n:
-                    chave = (dia_do_ponto(ponto["interval"]["endTime"]), modelo)
-                    out[chave] = out.get(chave, 0) + n
+                    chave = (dia_do_ponto(ponto["interval"]["endTime"]), modelo, limite)
+                    por_limite[chave] = por_limite.get(chave, 0) + n
         pagina = resp.get("nextPageToken")
         if not pagina:
-            return out
+            return _maior_por_limite(por_limite)
+
+
+def _maior_por_limite(por_limite):
+    out = {}
+    for (dia, modelo, _), n in por_limite.items():
+        out[(dia, modelo)] = max(out.get((dia, modelo), 0), n)
+    return out
 
 
 def ler_projeto(get_json, projeto, ini, fim):
@@ -260,7 +271,8 @@ def _somar(registros, chave, de, ate):
 
 def resumo(registros, lidos, agora):
     """Chaves ia_* por produto lido (custo do mes, do mes anterior e do anterior ate o mesmo dia) e a data da
-    leitura. O total so sai com os 3 projetos lidos (senao ficaria menor sem aviso; a Visao Geral soma os produtos)."""
+    leitura. O total so sai com os 3 projetos lidos (senao ficaria menor sem aviso). A Visao Geral nao le o total:
+    soma so os produtos lidos hoje e diz quem ficou de fora (ver blocos_visao_geral)."""
     hoje = agora.astimezone(BRT).date()
     mes, ant = hoje.replace(day=1), _inicio_mes_anterior(hoje)
     fim_ant = mes - datetime.timedelta(days=1)
@@ -318,11 +330,19 @@ def variacao(atual, base):
     return (atual - base) / base if base else ""
 
 
+def lido_hoje(r, chave, hoje):
+    """O resumo mescla: chave de produto que falhou hoje guarda o valor do ultimo dia lido."""
+    return dp._numero(r.get(f"ia_leitura_{chave}")) == fl.serial(hoje)
+
+
 def linhas_tabela(r, linhas, hoje):
     out = []
     for _, produto, chave, _ in PROJETOS:
         if f"ia_leitura_{chave}" not in r:
             out.append([produto, "", "", "", "", FONTE, "sem leitura"])
+            continue
+        if not lido_hoje(r, chave, hoje):
+            out.append([produto, "", "", "", "", "sem leitura hoje", dp._numero(r[f"ia_leitura_{chave}"])])
             continue
         atual = dp._numero(r.get(f"ia_custo_mes_usd_{chave}"))
         out.append([produto, atual, dp._numero(r.get(f"ia_custo_mes_anterior_usd_{chave}")),
@@ -331,12 +351,29 @@ def linhas_tabela(r, linhas, hoje):
     return out
 
 
+def _nome_curto(produto):
+    return produto.split(" (")[0]
+
+
+def ressalva_cartao(r, hoje):
+    """'' com os 3 lidos hoje; senao ', sem X e Y' (ou ', sem leitura hoje'), para o total nao encolher calado."""
+    faltam = [_nome_curto(p[1]) for p in PROJETOS if not lido_hoje(r, p[2], hoje)]
+    if not faltam:
+        return ""
+    return ", sem leitura hoje" if len(faltam) == len(PROJETOS) else ", sem " + " e ".join(faltam)
+
+
 def blocos_visao_geral(painel, r, linhas, hoje):
-    """Cartoes do mes e do mes anterior (soma dos produtos) e a tabela por produto. Chave ausente = sem leitura."""
+    """Cartoes do mes e do mes anterior (soma so dos produtos lidos hoje, com quem falta no rotulo) e a tabela por
+    produto. Chave ausente = sem leitura; leitura de outro dia = sem leitura hoje."""
+    lidos = [p[2] for p in PROJETOS if lido_hoje(r, p[2], hoje)]
+    ressalva = ressalva_cartao(r, hoje)
+
     def total(k):
-        return round(sum(dp._numero(r.get(f"ia_{k}_{p[2]}")) for p in PROJETOS), 2)
-    painel.linha(dp.Cartao("IA: custo estimado no mes (US$)", total("custo_mes_usd"), FMT_USD),
-                 dp.Cartao("IA: custo estimado no mes anterior (US$)", total("custo_mes_anterior_usd"), FMT_USD))
+        return round(sum(dp._numero(r.get(f"ia_{k}_{chave}")) for chave in lidos), 2)
+    painel.linha(dp.Cartao(f"IA: custo estimado no mes (US${ressalva})", total("custo_mes_usd"), FMT_USD),
+                 dp.Cartao(f"IA: custo estimado no mes anterior (US${ressalva})", total("custo_mes_anterior_usd"),
+                           FMT_USD))
     painel.linha(dp.Tabela("Custos de IA por produto (estimativa pela tabela publica, sem cache nem descontos)",
                            ["Produto", "Mes atual", "Mes anterior", "Variacao (mesmos dias)", "Modelo principal",
                             "Fonte", "Ultima leitura"], linhas_tabela(r, linhas, hoje),

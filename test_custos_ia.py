@@ -18,8 +18,9 @@ def _ponto(dia, valor):
     return {"interval": {"endTime": fim.strftime("%Y-%m-%dT%H:%M:%SZ")}, "value": {"int64Value": str(valor)}}
 
 
-def _serie(modelo, pontos):
-    return {"metric": {"labels": {"model": modelo}}, "points": [_ponto(d, v) for d, v in pontos]}
+def _serie(modelo, pontos, limite=None):
+    labels = {"model": modelo} | ({"limit_name": limite} if limite else {})
+    return {"metric": {"labels": labels}, "points": [_ponto(d, v) for d, v in pontos]}
 
 
 def _fake_get(por_metrica, paginas=False):
@@ -86,7 +87,8 @@ def test_url_e_get_de_timeseries_list_nunca_query():
     assert url.startswith(f"https://monitoring.googleapis.com/v3/projects/{AUTO}/timeSeries?")
     assert ":query" not in url
     q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    assert q["aggregation.alignmentPeriod"] == ["86400s"] and q["aggregation.groupByFields"] == ["metric.labels.model"]
+    assert q["aggregation.alignmentPeriod"] == ["86400s"]
+    assert q["aggregation.groupByFields"] == ["metric.labels.model", "metric.labels.limit_name"]
     assert q["interval.endTime"] == ["2026-12-12T03:00:00Z"]
 
 
@@ -98,6 +100,21 @@ def test_ler_metrica_soma_por_dia_e_modelo_e_segue_paginas():
     out = ci.ler_metrica(get_json, AUTO, ci.METRICA_ENTRADA, ini, fim)
     assert out == {(d1, "gemini-4-neon"): 10, (d1, "gemini-4-carbon"): 5}
     assert len(chamadas) == 2 and "pageToken=p2" in chamadas[1]
+
+
+def test_ler_metrica_conta_uma_vez_as_series_dos_dois_limites_de_quota():
+    # A metrica de quota da entrada repete o mesmo uso em uma serie por limite (por minuto e por minuto por
+    # usuario): somar as duas dobrava os tokens (conferido no Monitoring em 11/12).
+    d1, d2 = datetime.date(2026, 10, 22), datetime.date(2026, 10, 23)
+    get_json, _ = _fake_get({ci.METRICA_ENTRADA: [
+        _serie("gemini-3.8-flash", [(d1, 171), (d2, 5)], "GenerateContentPaidTierInputTokensPerModelPerMinute"),
+        _serie("gemini-3.8-flash", [(d1, 171), (d2, 5)],
+               "GenerateContentPaidTierInputTokensPerModelPerMinutePerUser"),
+        _serie("gemini-4-carbon", [(d1, 7)], "GenerateContentPaidTierInputTokensPerModelPerMinute")]},
+        paginas=True)
+    ini, fim = ci.janela(AGORA)
+    out = ci.ler_metrica(get_json, AUTO, ci.METRICA_ENTRADA, ini, fim)
+    assert out == {(d1, "gemini-3.8-flash"): 171, (d2, "gemini-3.8-flash"): 5, (d1, "gemini-4-carbon"): 7}
 
 
 def test_ler_projeto_junta_entrada_e_saida():
@@ -218,8 +235,9 @@ def _componente(painel, titulo):
 def test_visao_geral_mostra_cartao_e_tabela_de_custo_de_ia():
     resumo = ci.resumo(_registros(), {"automatize", "plataforma"}, AGORA)
     painel, faltando = vg.montar_painel(resumo, AGORA, custos=ci.linhas_base(_registros()))
-    assert _componente(painel, "IA: custo estimado no mes (US$)").valor == 10.0
-    assert _componente(painel, "IA: custo estimado no mes anterior (US$)").valor == 9.0
+    cartao = _componente(painel, "IA: custo estimado no mes (US$")
+    assert cartao.valor == 10.0 and cartao.titulo == "IA: custo estimado no mes (US$, sem AprovAI)"
+    assert _componente(painel, "IA: custo estimado no mes anterior (US$").valor == 9.0
     tabela = _componente(painel, "Custos de IA por produto")
     assert "estimativa pela tabela publica, sem cache nem descontos" in tabela.titulo
     linhas = {l[0]: l for l in tabela.linhas}
@@ -240,3 +258,30 @@ def test_visao_geral_sem_nenhum_custo_ainda_nao_quebra():
 def test_variacao_vazia_sem_base_no_mes_anterior():
     assert ci.variacao(5.0, 0) == ""
     assert ci.variacao(3.0, 2.0) == pytest.approx(0.5)
+
+
+def test_cartao_com_os_3_lidos_hoje_nao_tem_ressalva():
+    resumo = ci.resumo(_registros(), {"automatize", "plataforma", "aprovai"}, AGORA)
+    painel, _ = vg.montar_painel(resumo, AGORA, custos=ci.linhas_base(_registros()))
+    cartao = _componente(painel, "IA: custo estimado no mes (US$")
+    assert cartao.titulo == "IA: custo estimado no mes (US$)" and cartao.valor == 10.0
+
+
+def test_produto_com_leitura_de_outro_dia_sai_do_cartao_e_da_tabela():
+    # gravar_resumo mescla: a chave de um produto que falhou hoje fica com o valor do ultimo dia lido.
+    resumo = ci.resumo(_registros(), {"automatize", "plataforma", "aprovai"}, AGORA)
+    ontem = fl.serial(AGORA.date() - datetime.timedelta(days=1))
+    velho = {**resumo, "ia_leitura_automatize": ontem}
+    painel, _ = vg.montar_painel(velho, AGORA, custos=ci.linhas_base(_registros()))
+    cartao = _componente(painel, "IA: custo estimado no mes (US$")
+    assert cartao.valor == 1.0 and cartao.titulo == "IA: custo estimado no mes (US$, sem Automatize)"
+    assert _componente(painel, "IA: custo estimado no mes anterior (US$").valor == 0
+    auto = next(l for l in _componente(painel, "Custos de IA por produto").linhas if l[0] == ci.AUTOMATIZE)
+    assert auto[1:] == ["", "", "", "", "sem leitura hoje", ontem]
+    assert velho["ia_leitura_automatize"] == ontem  # nao muta o resumo
+
+
+def test_cartao_sem_nenhuma_leitura_hoje_diz_isso():
+    painel, _ = vg.montar_painel({}, AGORA)
+    cartao = _componente(painel, "IA: custo estimado no mes (US$")
+    assert cartao.titulo == "IA: custo estimado no mes (US$, sem leitura hoje)" and cartao.valor == 0
