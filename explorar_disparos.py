@@ -15,6 +15,7 @@ entre as frentes por semana e o que esta esperando na fila do alocador (saiu da
 Visao Geral na fase 3).
 """
 
+import argparse
 import datetime
 
 import dashboard_painel as dp
@@ -287,6 +288,39 @@ def resumo_saude(envios, hoje):
     return out
 
 
+def _no_periodo(envios, m, hoje, de, ate):
+    """Envios da frente com dia em (hoje - de, hoje - ate]."""
+    return [e for e in envios if e.get("modalidade") == m and e["dia"]
+            and hoje - datetime.timedelta(days=de) < e["dia"] <= hoje - datetime.timedelta(days=ate)]
+
+
+def resumo_por_canal(envios, hoje):
+    """As mesmas chaves do resumo_saude por frente E canal (brenda_<frente>_<email|whatsapp>_...) mais envios em
+    30 dias e desde o inicio, para o alerta da Visao Geral nao perder um canal parado enquanto o outro segue (o
+    e-mail da Elaboracao parou em 02/12 e o WhatsApp continuou), nem depois de 30 dias parado. E-mail tambem leva
+    os devolvidos (bounce) em 7 dias."""
+    out = {}
+    for canal, _ in CANAIS:
+        do_canal = [e for e in envios if sdr._canal(e["canal"]) == canal]
+        por_frente = resumo_saude(do_canal, hoje)
+        for m, nome in FRENTES:
+            f = dp.slug(nome)
+            for sufixo in ("dias_sem_envio", "envios_7d", "envios_7d_antes"):
+                out[f"brenda_{f}_{canal}_{sufixo}"] = por_frente[f"brenda_{f}_{sufixo}"]
+            out[f"brenda_{f}_{canal}_envios_30d"] = len(_no_periodo(do_canal, m, hoje, 30, 0))
+            out[f"brenda_{f}_{canal}_envios_total"] = sum(1 for e in do_canal if e.get("modalidade") == m)
+            if canal == "email":
+                out[f"brenda_{f}_email_devolvidos_7d"] = sum(bool(e.get("bounce"))
+                                                             for e in _no_periodo(do_canal, m, hoje, 7, 0))
+    return out
+
+
+def resumo_whatsapp(vagas):
+    """(vagas gastas, gastas com numero sem WhatsApp) nos ultimos 7 dias -> chaves do resumo."""
+    gastas, sem_numero = vagas
+    return {"brenda_whatsapp_vagas_7d": gastas, "brenda_whatsapp_sem_numero_7d": sem_numero}
+
+
 def tabela_saude(envios, hoje, frentes=None, fila=None,
                  titulo=f"A Brenda está disparando? (hoje, sem filtro · PARADA = mais de {LIMITE_PARADA} dias uteis sem envio)"):
     cab = ["Frente", "Ultimo envio", "Dias uteis sem envio", "Envios em 7 dias"] + (
@@ -392,15 +426,28 @@ def publicar_base(sh, svc, spreadsheet_id, linhas):
     BASE.publicar(sh, svc, spreadsheet_id, linhas)
 
 
+def resumo_completo(envios, hoje, vagas):
+    return {**resumo_saude(envios, hoje), **resumo_por_canal(envios, hoje), **resumo_whatsapp(vagas)}
+
+
 def main():
     import sync
+    ap = argparse.ArgumentParser(description="Aba Brenda -> Sheets")
+    ap.add_argument("--dry-run", action="store_true", help="le so o banco do SDR, imprime o resumo, nao abre a planilha")
+    args = ap.parse_args()
     agora = datetime.datetime.now(sync.BRT)
     conn = sdr.conectar()
     try:
         envios = sdr.envios_frentes(conn)
         fila = sdr.fila_do_dia(conn)
+        vagas = sdr.vagas_whatsapp(conn, agora.date())
     finally:
         conn.close()
+    resumo = resumo_completo(envios, agora.date(), vagas)
+    if args.dry_run:
+        print("  fila:", fila)
+        print("--dry-run: nada escrito.", resumo)
+        return
     sh = sync.get_sheets_client().open_by_key(sync.SPREADSHEET_ID)
     reunioes = leads_com_reuniao(sh)
     assinaram = hashes_da_aba(sh, "raw_elaboracao_assinantes")
@@ -411,7 +458,7 @@ def main():
     publicar_base(sh, svc, sync.SPREADSHEET_ID, linhas)
     foto = componentes_visao_geral(envios, fila, agora.date())
     saude = tabela_saude(envios, agora.date(), fila=fila)
-    dp.gravar_resumo(sh, svc, sync.SPREADSHEET_ID, resumo_saude(envios, agora.date()), agora)
+    dp.gravar_resumo(sh, svc, sync.SPREADSHEET_ID, resumo, agora)
     montar_painel(linhas, agora, foto, saude).publicar(sh, svc, sync.SPREADSHEET_ID, indice=1)
     print(f"Brenda: aba publicada ({len(linhas)} linhas na base).")
 

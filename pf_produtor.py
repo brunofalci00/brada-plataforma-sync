@@ -28,6 +28,13 @@ CONSULTA_FILA = """
            count(*) filter (where nullif(telefone, '') is not null)
     from dados.prospeccao_produtores"""
 
+# Saude do e-mail de prospeccao (produtor e espaco) nos ultimos 7 dias: tentativas e quantas falharam. Em 11/12 a
+# caixa de envio estava travada desde 26/11 (erro 535 de autenticacao): 131 tentativas, todas `falhou`.
+CONSULTA_FALHAS = """
+    select count(*) filter (where resultado = 'falhou'), count(*)
+    from dados.prospeccao_emails
+    where criado_em > now() - interval '7 days'"""
+
 BASE = fl.Base("base_pf_produtor", [("lei", "Lei", fl.TODAS), ("uf", "UF", fl.TODAS),
                                     ("canal_produtor", "Canal", fl.TODOS)], [
     ("abordados", "Abordados"), ("email", "Receberam e-mail"), ("whatsapp", "Receberam WhatsApp"),
@@ -58,7 +65,10 @@ def coletar(cur):
     registros = cur.fetchall()
     cur.execute(CONSULTA_FILA)
     fila = dict(zip(("total", "abordados", "com_telefone"), cur.fetchone()))
-    return {"produtor_linhas": registros, "produtor_fila": fila}
+    cur.execute(CONSULTA_FALHAS)
+    falhas, tentativas = cur.fetchone()
+    return {"produtor_linhas": registros, "produtor_fila": fila,
+            "prospeccao_email_7d": {"falhas": int(falhas or 0), "tentativas": int(tentativas or 0)}}
 
 
 def blocos(painel, ctl, dados):
@@ -87,4 +97,7 @@ def blocos(painel, ctl, dados):
     total = {k: sum(l[BASE.cabecalho.index(c)] for l in pl) for k, c in BASE.etapas}
     resumo = {"pf_produtor_abordados": total["abordados"], "pf_produtor_clicaram": total["clicaram"],
               "pf_produtor_cadastros": total["cadastraram"]}
+    saude = dados.get("prospeccao_email_7d")
+    if saude is not None:  # sem a leitura, a chave fica de fora e a Visao Geral avisa no log
+        resumo.update(pf_prospeccao_falhas_7d=saude["falhas"], pf_prospeccao_tentativas_7d=saude["tentativas"])
     return pl, resumo

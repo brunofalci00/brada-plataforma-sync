@@ -1466,7 +1466,9 @@ COLUNAS_ISENTAS_DIGITOS = {"user_hash", "project_hash", "owner_hash",
                            "deal_id", "owner_id",
                            # sync_incentivador.py: mesmo sha256[:12] hex dos outros *_hash,
                            # falso positivo possivel por construcao.
-                           "lead_id_hash"}  # utm_term/lead_id: id controlado, nao-PII
+                           "lead_id_hash",
+                           # custos_ia.py: contagem de tokens por dia pode ter 11 digitos.
+                           "tokens_entrada", "tokens_saida"}  # utm_term/lead_id: id controlado, nao-PII
 
 
 def pii_scan(header, rows):

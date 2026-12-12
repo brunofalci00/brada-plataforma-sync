@@ -194,3 +194,26 @@ def test_fontes_por_frente_mostram_contatos_conversao_e_se_parou():
                                        ["Plataforma", "ICMS RJ (icms-rj)"]]
     assert linhas[2][2:] == [2, 3, 0, "14/08/26", "21/08/26", 1, "parou em 21/08"]
     assert linhas[0][-1] == "ativa"
+
+
+def test_resumo_por_canal_separa_email_e_whatsapp_de_cada_frente():
+    """11/12: o e-mail da Elaboracao parou em 02/12 e o WhatsApp seguiu; o alerta por frente nao pegou."""
+    hoje = D(2026, 12, 11)  # quinta
+    envios = ([_e(sdr.ELABORACAO, D(2026, 12, 2), "email") for _ in range(3)]
+              + [_e(sdr.ELABORACAO, D(2026, 12, 10), "whatsapp"), _e(sdr.ELABORACAO, D(2026, 11, 1), "whatsapp")]
+              + [_e(sdr.INCENTIVADOR, D(2026, 12, 9), "email", bounce=True), _e(sdr.INCENTIVADOR, D(2026, 12, 9))])
+    r = ex.resumo_por_canal(envios, hoje)
+    assert r["brenda_elaboracao_email_dias_sem_envio"] == 7 and r["brenda_elaboracao_email_envios_30d"] == 3
+    assert r["brenda_elaboracao_email_envios_7d"] == 0 and r["brenda_elaboracao_email_envios_7d_antes"] == 3
+    assert r["brenda_elaboracao_whatsapp_dias_sem_envio"] == 1 and r["brenda_elaboracao_whatsapp_envios_30d"] == 1
+    assert r["brenda_elaboracao_whatsapp_envios_total"] == 2 and r["brenda_elaboracao_email_envios_total"] == 3
+    assert r["brenda_incentivador_whatsapp_envios_total"] == 0
+    assert r["brenda_incentivador_whatsapp_dias_sem_envio"] == 99  # nunca mandou
+    assert r["brenda_incentivador_email_devolvidos_7d"] == 1 and r["brenda_incentivador_email_envios_7d"] == 2
+    assert "brenda_incentivador_whatsapp_devolvidos_7d" not in r
+
+
+def test_resumo_completo_junta_frente_canal_e_vagas_de_whatsapp():
+    r = ex.resumo_completo([], D(2026, 12, 11), (25, 13))
+    assert r["brenda_whatsapp_vagas_7d"] == 25 and r["brenda_whatsapp_sem_numero_7d"] == 13
+    assert r["brenda_plataforma_dias_sem_envio"] == 99 and r["brenda_plataforma_email_envios_30d"] == 0

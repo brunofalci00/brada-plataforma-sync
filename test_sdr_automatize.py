@@ -75,8 +75,53 @@ def test_fila_conta_pessoas_e_nao_vagas_do_plano():
                                    ("elaboracao", "planejado", "whatsapp", 4, 0),
                                    ("aprovado_selfservice", "enviado_n8n", "email", 1, 1)]))
     assert fila["elaboracao"] == {"enviados": 0, "na_fila": 814, "canal_fila": "whatsapp"}
-    assert fila["aprovado_selfservice"] == {"enviados": 1, "na_fila": 0, "canal_fila": ""}  # n8n tambem saiu
+    assert fila["aprovado_selfservice"] == {"enviados": 0, "na_fila": 0, "canal_fila": ""}
     assert "count(*) filter (where primeira)" in sdra.CONSULTA_FILA
+
+
+def test_repassado_ao_n8n_nao_conta_como_enviado_nem_como_fila():
+    """Rodada 2 de 11/12: `enviado_n8n` no WhatsApp e numero sem WhatsApp que o n8n descartou; no e-mail a vaga
+    voltou ao plano e saiu depois como `enviado`. Somar inflaria o envio."""
+    fila = sdra.fila_do_dia(_Conn([("elaboracao", "enviado", "whatsapp", 2, 2),
+                                   ("elaboracao", "enviado_n8n", "whatsapp", 3, 3),
+                                   ("elaboracao", "fila", "email", 4, 4)]))
+    assert fila["elaboracao"] == {"enviados": 2, "na_fila": 4, "canal_fila": "email"}
+    assert "when 'enviado_n8n' then 2" in sdra.CONSULTA_FILA
+
+
+def test_vagas_de_whatsapp_gastas_com_numero_sem_whatsapp():
+    assert sdra.vagas_whatsapp(_Conn([(25, 13)]), D(2026, 12, 11)) == (25, 13)
+    assert sdra.vagas_whatsapp(_Conn([(None, None)]), D(2026, 12, 11)) == (0, 0)
+    sql = sdra.CONSULTA_VAGAS_WHATSAPP
+    assert "status = 'enviado_n8n'" in sql and "->>'sem_whatsapp_valido'" in sql
+    assert "l.nome" not in sql and "l.email" not in sql and "telefone" not in sql
+
+
+def test_visita_real_usa_o_corte_de_15_min_e_ignora_teste():
+    assert sdra.leads_visita_real(_Conn([("u-1",), ("u-2",)])) == frozenset({"u-1", "u-2"})
+    sql = sdra.CONSULTA_VISITA_REAL
+    assert "interval '15 minutes'" in sql and "<> 'teste'" in sql and "not exists" in sql
+
+
+def test_agenda_le_so_os_executivos_ativos():
+    assert sdra.agenda_executivos_ativos(_Conn([["teo", "Teo", "x"]])) == [("teo", "Teo", "x")]
+    assert sdra.CONSULTA_AGENDA_EXECUTIVOS.endswith("where ativo")
+
+
+def test_clique_real_e_15_min_depois_do_envio_nas_duas_consultas():
+    assert sdra.MARCAS[-1] == "clicou_real"
+    assert "coalesce(clicou_em > enviado_em + interval '15 minutes', false), fonte_slug" in sdra.CONSULTA
+    assert "coalesce(e.clicou_em > e.enviado_em + interval '15 minutes', false), l.origem" in sdra.CONSULTA_FRENTES
+
+
+def test_consultas_trazem_as_etapas_da_agenda_na_ordem_das_marcas():
+    for m in ("clicou_agendar", "pediu_horario", "compareceu"):
+        assert m in sdra.MARCAS
+    import re
+    trio = "clicou_agendar_em is not null, agendamento_pedido_em is not null, compareceu_em is not null"
+    for consulta in (sdra.CONSULTA, sdra.CONSULTA_FRENTES):
+        consulta = re.sub(r"\be\.", "", consulta)
+        assert consulta.index("bounce_em is not null,") < consulta.index(trio)
 
 
 def test_fonte_vazia_vem_da_origem_do_lead_e_lead_de_teste_fica_fora():

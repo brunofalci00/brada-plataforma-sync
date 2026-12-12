@@ -19,8 +19,7 @@ CONSULTA = """
                                    then e.name || ' (' || e.protocol || ')' else e.protocol end,
                               ', ' order by e.created_at)
               from espacos_reais e where e.owner_id = p.id),
-           (select count(*) from espacos_reais e where e.owner_id = p.id and e.revisao_status = 'publicado'
-              and not coalesce(e.pausado, false) and not coalesce(e.revisao_oculto, false))
+           (select count(*) from no_guia e where e.owner_id = p.id)
     from perfis_reais p where p.cupom_codigo is not null
     order by p.cupom_codigo, p.cupom_inicio"""
 
