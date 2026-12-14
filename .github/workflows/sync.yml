@@ -65,6 +65,9 @@ jobs:
           AUTOMATIZE_SDR_DB_NAME: ${{ secrets.AUTOMATIZE_SDR_DB_NAME }}
           AUTOMATIZE_SDR_DB_USER: ${{ secrets.AUTOMATIZE_SDR_DB_USER }}
           AUTOMATIZE_SDR_DB_PASSWORD: ${{ secrets.AUTOMATIZE_SDR_DB_PASSWORD }}
+          # Anuncios do AprovAI na conta "BRADA!" (mesmo token da PF, leitura liberada em 14/12). Ausente = sem eles.
+          META_ADS_READ_TOKEN: ${{ secrets.META_ADS_READ_TOKEN }}
+          META_AD_ACCOUNT_ID_APROVAI: ${{ secrets.META_AD_ACCOUNT_ID_APROVAI }}
         run: python sync_aprovai.py
 
       # Aba Incentivador (junta as antigas SDR Incentivador e Disparo Incentivador):

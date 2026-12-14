@@ -29,6 +29,7 @@ import urllib.request
 from collections import Counter
 
 import sync  # reusa auth Sheets, hash_id, pii_guard, write_overwrite, retry
+import aprovai_meta_ads
 import dashboard_painel as dp
 import ga_analytics
 import painel_filtros as fl
@@ -282,6 +283,7 @@ def leads_que_assinaram(docs):
 
 
 FONTES_META = ("meta", "facebook", "instagram", "fb", "ig")
+ORIGEM_META = "Anuncio da Meta"
 MEIOS_PAGOS = ("paid_social", "cpc", "paid", "ads", "paid_ads")
 
 
@@ -294,7 +296,7 @@ def _e_anuncio_pago(d):
 def _origem_legivel(d):
     fonte = _utm(d, "utm_source")
     if fonte.lower() == "meta_ads" or (fonte.lower() in FONTES_META and _e_anuncio_pago(d)):
-        return "Anuncio da Meta"
+        return ORIGEM_META
     if fonte.startswith("ref:"):
         return f"link vindo de {fonte[4:]}"
     return fonte or "Antes do rastreio (ate 23/11)"
@@ -541,11 +543,16 @@ def _visitas_vivas(fsite):
                         altura=320, subtitulo="Por dia ou semana · todas as origens")
 
 
+def assinantes_da_meta(pre_approvals):
+    """Assinaturas ativas hoje com origem de anuncio da Meta (tabela por campanha)."""
+    return sum(c[4] for c in pre_approvals.get("campanhas", []) if c[0] == ORIGEM_META)
+
+
 def montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, envios_elab, agora, web=None,
-                  assinaturas=None):
+                  assinaturas=None, meta=None):
     """Aba do produto: abre pelo Asaas (quem paga e quanto), depois o site e as visitas.
     O SDR de elaboracao (Brenda) nao aparece aqui: mora na aba Brenda; so os numeros dele seguem
-    para a Visao Geral pelo resumo."""
+    para a Visao Geral pelo resumo. meta: anuncios do AprovAI na Meta (None = sem leitura, a aba sai sem eles)."""
     hoje = agora.date()
     app = funil_app(funil_rows, resumo)
     site, elab_l = linhas_site(funil_rows), linhas_elab(leads_elab)
@@ -553,8 +560,7 @@ def montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, env
     fs = fl.Filtros(ctl, BASE_SITE)
     p = dp.Painel(ABA, "AprovAI · do visitante ao assinante pagante",
                   f"Atualizado {agora.strftime('%d/%m/%Y %H:%M')} · Asaas + Firestore do app + Google Analytics"
-                  " · custo por assinante entra quando houver acesso a conta de anuncios"
-                  " · mude as células claras abaixo")
+                  + (" + anuncios da Meta" if meta is not None else "") + " · mude as células claras abaixo")
     p.linha(ctl)
     p.linha(dp.Cartao("Assinantes pagando (Asaas, hoje)", resumo["assinantes_reais_ativos"]),
             dp.Cartao("Receita recorrente (MRR, Asaas, hoje)", resumo["mrr_real"], dp.FMT_BRL),
@@ -579,6 +585,9 @@ def montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, env
     p.linha(dp.Tabela("Planos vindos de anuncio, por campanha (hoje)",
                       ["Origem", "Campanha", "Conjunto (utm_term)", "Anuncio (utm_content)", "Planos"],
                       campanhas, formatos=[None, None, None, None, dp.FMT_INT], spans=[2, 2, 3, 3, 2]))
+    meta_l = aprovai_meta_ads.linhas(meta) if meta is not None else None
+    if meta_l is not None:
+        aprovai_meta_ads.blocos(p, ctl, meta_l, assinantes_da_meta(pre_approvals))
     aviso_site = ("Contagem do proprio site · visitas = pessoas, cada uma no dia da 1a visita (horario de Brasilia)"
                   " · 'Clicaram em comprar' = botao Garantir Meu Acesso, que leva ao checkout (login e 'Ja tenho uma"
                   " conta' ficam fora) · o Google Analytics, mais abaixo, conta sessoes desde 16/11")
@@ -597,9 +606,11 @@ def montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, env
         resumo_kpi.update({"elaboracao_disparados": elab[0][1], "elaboracao_engajaram": elab[2][1],
                            "elaboracao_assinantes": elab[-1][1]})
     extras = []
+    if meta_l is not None:
+        extras.append((aprovai_meta_ads.BASE, meta_l))
     if web is not None:
         web_visitas.blocos(p, ctl, "aprovai", web)
-        extras = web_visitas.linhas_bases("aprovai", web)
+        extras += web_visitas.linhas_bases("aprovai", web)
     return p, resumo_kpi, [(BASE_SITE, site), (BASE_ELAB, elab_l)] + extras
 
 
@@ -666,8 +677,12 @@ def main():
                        campanhas_assinantes=(["origem", "campanha", "conjunto", "anuncio", "n"],
                                              [list(c) for c in pre_approvals["campanhas"]])))
     print("pii_guard: OK (zero hits)")
+    print("Puxando anuncios do AprovAI na Meta (conta BRADA!)...")
+    meta = aprovai_meta_ads.coletar(now.date())
+    if meta is not None:
+        print(f"  {len(meta)} registros de anuncio do AprovAI desde {aprovai_meta_ads.INICIO:%d/%m}")
     painel, resumo_kpi, bases = montar_painel(funil_rows, resumo, pre_approvals, asaas_rows, leads_elab, envios_elab, now,
-                                              web_visitas.coletar("aprovai", now.date()), assinaturas)
+                                              web_visitas.coletar("aprovai", now.date()), assinaturas, meta)
     print("  resumo:", resumo_kpi)
 
     if args.dry_run:
