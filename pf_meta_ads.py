@@ -39,8 +39,9 @@ BASE = fl.Base("base_pf_meta", [("campanha", "Campanha", fl.TODAS), ("anuncio", 
 FUNIL = [("Cliques no link", "cliques"), ("Visitas a pagina", "visitas"), ("Cadastros (segundo a Meta)", "cadastros")]
 
 
-def _credenciais():
-    token, conta = os.environ.get("META_ADS_READ_TOKEN"), os.environ.get("META_AD_ACCOUNT_ID")
+def _credenciais(var_conta="META_AD_ACCOUNT_ID"):
+    """Token e conta de anuncios. var_conta escolhe a conta (a do AprovAI usa o mesmo token, 14/12)."""
+    token, conta = os.environ.get("META_ADS_READ_TOKEN"), os.environ.get(var_conta)
     if token and conta:
         return token, conta
     if not os.path.exists(SECRETS_FILE):
@@ -51,7 +52,7 @@ def _credenciais():
             if "=" in linha and not linha.lstrip().startswith("#"):
                 k, v = linha.split("=", 1)
                 arq[k.strip()] = v.strip()
-    return arq.get("META_ADS_READ_TOKEN"), arq.get("META_AD_ACCOUNT_ID")
+    return arq.get("META_ADS_READ_TOKEN"), arq.get(var_conta)
 
 
 def _nome_seguro(nome, reserva, item_id=""):
@@ -71,23 +72,56 @@ def nome_campanha(nome, campaign_id=""):
     return _nome_seguro(nome, f"campanha {campaign_id}", campaign_id)
 
 
-def _acao(registro, tipo):
+def acao(registro, tipo):
     return sum(int(float(a.get("value", 0))) for a in registro.get("actions", []) if a.get("action_type") == tipo)
 
 
+def dimensoes(r):
+    """Campanha e anuncio do registro, com nome seguro para formula."""
+    return {"campanha": nome_campanha(r.get("campaign_name"), r.get("campaign_id", "")),
+            "anuncio": nome_anuncio(r.get("ad_name"), r.get("ad_id", ""))}
+
+
+def numeros(r):
+    """Investimento (em centavos: a base soma inteiros), impressoes, cliques no link e visitas a pagina."""
+    return {"investimento": round(float(r.get("spend") or 0) * 100), "impressoes": int(r.get("impressions") or 0),
+            "cliques": int(r.get("inline_link_clicks") or 0), "visitas": acao(r, VISITA)}
+
+
 def linhas(registros):
-    """registros da API (um por anuncio e dia) -> linhas da base. Investimento em centavos (a base soma inteiros)."""
-    regs = []
-    for r in registros:
-        dia = datetime.date.fromisoformat(r["date_start"])
-        regs.append((dia, {"campanha": nome_campanha(r.get("campaign_name"), r.get("campaign_id", "")),
-                           "anuncio": nome_anuncio(r.get("ad_name"), r.get("ad_id", ""))}, {
-            "investimento": round(float(r.get("spend") or 0) * 100),
-            "impressoes": int(r.get("impressions") or 0),
-            "cliques": int(r.get("inline_link_clicks") or 0),
-            "visitas": _acao(r, VISITA),
-            "cadastros": _acao(r, CADASTRO)}))
-    return BASE.agregar(regs)
+    """registros da API (um por anuncio e dia) -> linhas da base."""
+    return BASE.agregar((datetime.date.fromisoformat(r["date_start"]), dimensoes(r),
+                         dict(numeros(r), cadastros=acao(r, CADASTRO))) for r in registros)
+
+
+# Falha de rede ou da API. A mensagem de erro da Meta nao leva o token; a URL leva, por isso so o tipo e o codigo
+# saem no log.
+ERROS = (urllib.error.URLError, TimeoutError, ValueError)
+
+
+def url_api(caminho, token, **params):
+    return f"https://graph.facebook.com/{VERSAO}/{caminho}?" + urllib.parse.urlencode(dict(params, access_token=token))
+
+
+def ler_json(url):
+    with urllib.request.urlopen(url, timeout=60) as resp:
+        return json.load(resp)
+
+
+def insights(token, conta, desde, ate):
+    """Insights por anuncio e dia, todas as paginas. Levanta ERROS se a API falhar."""
+    url = url_api(f"{conta}/insights", token, level="ad", time_increment=1, fields=CAMPOS, limit=500,
+                  time_range=json.dumps({"since": desde.isoformat(), "until": ate.isoformat()}))
+    registros = []
+    while url:
+        pagina = ler_json(url)
+        registros += pagina.get("data", [])
+        url = pagina.get("paging", {}).get("next")
+    return registros
+
+
+def aviso_falha(e):
+    print(f"[AVISO] Meta Ads: leitura falhou ({type(e).__name__} {getattr(e, 'code', '')}); aba sai sem os anuncios")
 
 
 def coletar(hoje):
@@ -96,36 +130,26 @@ def coletar(hoje):
     if not token or not conta:
         print("[AVISO] Meta Ads: sem META_ADS_READ_TOKEN/META_AD_ACCOUNT_ID; aba sai sem os anuncios")
         return None
-    params = {"access_token": token, "level": "ad", "time_increment": 1, "fields": CAMPOS, "limit": 500,
-              "time_range": json.dumps({"since": INICIO.isoformat(), "until": hoje.isoformat()})}
-    url = f"https://graph.facebook.com/{VERSAO}/{conta}/insights?" + urllib.parse.urlencode(params)
-    registros = []
     try:
-        while url:
-            with urllib.request.urlopen(url, timeout=60) as resp:
-                pagina = json.load(resp)
-            registros += pagina.get("data", [])
-            url = pagina.get("paging", {}).get("next")
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        # a mensagem de erro da Meta nao leva o token; a URL leva, por isso so o tipo e o codigo saem no log
-        print(f"[AVISO] Meta Ads: leitura falhou ({type(e).__name__} {getattr(e, 'code', '')}); aba sai sem os anuncios")
+        return insights(token, conta, INICIO, hoje)
+    except ERROS as e:
+        aviso_falha(e)
         return None
-    return registros
 
 
-def _brl(formula_centavos):
+def brl(formula_centavos):
     return f"({formula_centavos})/100"
 
 
 def _custo(s):
-    return fl.F(f'IF({s["cadastros"]}=0;"";{_brl(s["investimento"])}/{s["cadastros"]})')
+    return fl.F(f'IF({s["cadastros"]}=0;"";{brl(s["investimento"])}/{s["cadastros"]})')
 
 
 def _tabela_campanhas(flt, campanhas):
     linhas = []
     for c in campanhas:
         s = {k: flt.soma_p(k, campanha=c) for k in ("investimento", "cliques", "cadastros")}
-        linhas.append([c, fl.F(_brl(s["investimento"])), fl.F(s["cliques"]), fl.F(s["cadastros"]), _custo(s)])
+        linhas.append([c, fl.F(brl(s["investimento"])), fl.F(s["cliques"]), fl.F(s["cadastros"]), _custo(s)])
     return dp.Tabela("Meta por campanha no periodo A (anfitriao e produtor separados)",
                      ["Campanha", "Investimento", "Cliques no link", "Cadastros atribuidos pela Meta",
                       "Custo por cadastro"], linhas,
@@ -138,7 +162,7 @@ def blocos(painel, ctl, linhas_base, cartao_banco=None):
     if not linhas_base:
         return
     flt = fl.Filtros(ctl, BASE)
-    inv = {p: _brl(flt.soma_p("investimento", p)) for p in "AB"}
+    inv = {p: brl(flt.soma_p("investimento", p)) for p in "AB"}
     cad = {p: flt.soma_p("cadastros", p) for p in "AB"}
     painel.linha(
         fl.CartaoVivo("Investimento nos anuncios da Meta", inv["A"], inv["B"], dp.FMT_BRL),
@@ -152,7 +176,7 @@ def blocos(painel, ctl, linhas_base, cartao_banco=None):
     tabela = []
     for a in anuncios:
         s = {k: flt.soma_p(k, anuncio=a) for k, _ in BASE.etapas}
-        tabela.append([a, fl.F(_brl(s["investimento"])), fl.F(s["impressoes"]), fl.F(s["cliques"]),
+        tabela.append([a, fl.F(brl(s["investimento"])), fl.F(s["impressoes"]), fl.F(s["cliques"]),
                        fl.F(f"IFERROR({s['cliques']}/{s['impressoes']};0)"), fl.F(s["visitas"]), fl.F(s["cadastros"]),
                        _custo(s)])
     painel.linha(fl.FunilVivo("Anuncios da Meta: do clique ao cadastro (periodo A)", flt, FUNIL, altura=320,
