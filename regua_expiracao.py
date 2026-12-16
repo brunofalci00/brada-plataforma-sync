@@ -24,7 +24,7 @@ Guarda-corpos:
   - nunca reenvia o mesmo toque para o mesmo projeto
   - cada execucao grava um CSV de log em scripts/logs/regua_expiracao/
 """
-import argparse, csv, datetime as dt, json, os, pathlib, re, sys, time
+import argparse, csv, datetime as dt, json, os, pathlib, re, sys, time, unicodedata
 
 from google.cloud import firestore
 from google.oauth2 import service_account
@@ -84,17 +84,53 @@ TOQUES = {
 # --------------------------------------------------------------------------- #
 # Copy
 # --------------------------------------------------------------------------- #
+# Primeiras palavras que indicam cadastro de organizacao, e nao de pessoa.
+# Comparadas sem acento e em minusculas. Medido na base de proponentes em
+# 16/12/2026: "Associacao" (35) e "Instituto" (26) lideram; as outras aparecem
+# uma ou duas vezes. Organizacao que comeca com nome de pessoa ("Jose Producoes")
+# continua sendo cumprimentada pelo nome, que e de alguem.
+_PALAVRAS_DE_ORGANIZACAO = frozenset({
+    "academia", "agencia", "assoc", "associacao", "atelie", "banda", "brada",
+    "casa", "centro", "cia", "cine", "cinema", "clube", "coletivo", "companhia",
+    "comunidade", "confederacao", "conselho", "cooperativa", "coral", "editora",
+    "empresa", "escola", "escritorio", "esporte", "esportes", "estudio",
+    "federacao", "festival", "fundacao", "grupo", "igreja", "iniciativa",
+    "instituto", "lar", "liga", "movimento", "museu", "nucleo", "obra", "ong",
+    "orquestra", "organizacao", "oscip", "paroquia", "prefeitura", "producoes",
+    "produtora", "programa", "projeto", "projetos", "rede", "secretaria",
+    "sociedade", "studio", "teatro", "uniao",
+})
+
+
+def _sem_acento(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+
+
 def _primeiro_nome(nome: str) -> str:
+    """Primeiro nome para a saudacao, ou "" quando o cadastro nao parece de pessoa.
+
+    Fica vazio para inicial ("B. Souza"), palavra de ate duas letras ("A Trupe do
+    Bairro", "No Ritmo") e palavra de organizacao ("Associacao", "Instituto").
+    """
     nome = (nome or "").strip()
     if not nome:
         return ""
     p = nome.split()[0]
+    letras = re.sub(r"[^A-Za-zÀ-ÿ]", "", p)
+    if "." in p or len(letras) <= 2 or _sem_acento(letras) in _PALAVRAS_DE_ORGANIZACAO:
+        return ""
     return p.capitalize() if p.isupper() or p.islower() else p
+
+
+def montar_saudacao(nome: str) -> str:
+    """"Ola, Maria" para pessoa; so "Ola" sem nome ou para nome de organizacao."""
+    primeiro = _primeiro_nome(nome)
+    return f"Olá, {primeiro}" if primeiro else "Olá"
 
 
 def montar_copy(toque: str, nome_pessoa: str, titulo_projeto: str, dias: int, data_exp: dt.date):
     """Retorna (assunto, corpo_html). Sem jargao interno, sem a sigla antiga."""
-    saudacao = f"Olá, {_primeiro_nome(nome_pessoa)}" if nome_pessoa else "Olá"
+    saudacao = montar_saudacao(nome_pessoa)
     data_br = data_exp.strftime("%d/%m/%Y")
 
     if toque == "expirado":

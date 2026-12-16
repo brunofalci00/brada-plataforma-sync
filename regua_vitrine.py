@@ -36,7 +36,7 @@ import argparse, csv, datetime as dt, os, pathlib, sys, time
 from google.cloud import firestore
 
 from regua_expiracao import (
-    conectar, mascarar, parse_data, _primeiro_nome,
+    conectar, mascarar, parse_data, montar_saudacao,
     PAUSA_ENTRE_ENVIOS_S, PLATAFORMA_URL,
 )
 from regua_rascunho import campos_faltando, carregar_token_leadlovers, esta_suprimido
@@ -87,7 +87,7 @@ def _botao(texto):
 
 def montar_copy_incompleto(nome_pessoa, projetos):
     """projetos: [(titulo, [campos que faltam])] — so os incompletos."""
-    saudacao = f"Olá, {_primeiro_nome(nome_pessoa)}" if nome_pessoa else "Olá"
+    saudacao = montar_saudacao(nome_pessoa)
     n = len(projetos)
 
     if n == 1:
@@ -132,7 +132,7 @@ def montar_copy_incompleto(nome_pessoa, projetos):
 
 def montar_copy_completo(nome_pessoa, projetos):
     """projetos: [(titulo, data_expiracao|None)] — todos completos."""
-    saudacao = f"Olá, {_primeiro_nome(nome_pessoa)}" if nome_pessoa else "Olá"
+    saudacao = montar_saudacao(nome_pessoa)
     n = len(projetos)
 
     if n == 1:
