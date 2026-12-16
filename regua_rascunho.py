@@ -26,7 +26,7 @@ import argparse, csv, datetime as dt, os, pathlib, sys, time
 from google.cloud import firestore
 
 from regua_expiracao import (
-    conectar, mascarar, _primeiro_nome,
+    conectar, mascarar, montar_saudacao,
     PAUSA_ENTRE_ENVIOS_S, PLATAFORMA_URL,
 )
 from filtros import (
@@ -118,7 +118,7 @@ def esta_suprimido(email: str, token: str):
 # --------------------------------------------------------------------------- #
 def montar_copy(nome_pessoa: str, projetos: list):
     """projetos: lista de (titulo, [campos que faltam])."""
-    saudacao = f"Olá, {_primeiro_nome(nome_pessoa)}" if nome_pessoa else "Olá"
+    saudacao = montar_saudacao(nome_pessoa)
     n = len(projetos)
 
     if n == 1:

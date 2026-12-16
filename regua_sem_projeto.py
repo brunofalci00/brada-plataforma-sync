@@ -42,7 +42,7 @@ from google.cloud import firestore
 import fonte_antiga
 import sync
 from regua_expiracao import (
-    conectar, mascarar, _primeiro_nome, PAUSA_ENTRE_ENVIOS_S, PLATAFORMA_URL,
+    conectar, mascarar, montar_saudacao, PAUSA_ENTRE_ENVIOS_S, PLATAFORMA_URL,
 )
 from regua_rascunho import carregar_token_leadlovers, esta_suprimido
 from filtros import (
@@ -95,7 +95,7 @@ def _botao(texto):
 
 def montar_copy_nao_migrado(nome_pessoa, projetos):
     """projetos: [(titulo, date_fim_execucao)] — so os vigentes."""
-    saudacao = f"Olá, {_primeiro_nome(nome_pessoa)}" if nome_pessoa else "Olá"
+    saudacao = montar_saudacao(nome_pessoa)
     n = len(projetos)
 
     if n == 1:
@@ -132,7 +132,7 @@ def montar_copy_nao_migrado(nome_pessoa, projetos):
 
 
 def montar_copy_sem_projeto(nome_pessoa):
-    saudacao = f"Olá, {_primeiro_nome(nome_pessoa)}" if nome_pessoa else "Olá"
+    saudacao = montar_saudacao(nome_pessoa)
     assunto = "Sua conta está ativa, mas nenhum projeto seu aparece para os patrocinadores"
 
     corpo = [
