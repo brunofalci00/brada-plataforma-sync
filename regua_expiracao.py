@@ -80,6 +80,19 @@ TOQUES = {
     "expirado": (-45, -1),
 }
 
+# AVISO DE "VENCEU" SEGURADO NAS FESTAS (decisao do Bruno, 23/12/2026).
+# O prazo anual vence em 31/12, e o lote de "venceu" sairia no feriado de 01/01.
+# Ele volta sozinho nesta data. Nada se perde: a janela do toque vai ate 45 dias
+# depois do vencimento. Os avisos de 30, 15 e 7 dias seguem normais.
+EXPIRADO_VOLTA_EM = dt.date(2027, 1, 5)
+
+
+def toques_do_dia(pedidos, hoje):
+    """Toques que valem hoje: tira o "expirado" enquanto ele estiver segurado."""
+    if hoje >= EXPIRADO_VOLTA_EM:
+        return list(pedidos)
+    return [t for t in pedidos if t != "expirado"]
+
 
 # --------------------------------------------------------------------------- #
 # Copy
@@ -323,11 +336,14 @@ def main():
     args = ap.parse_args()
 
     hoje = dt.date.fromisoformat(args.hoje) if args.hoje else dt.date.today()
-    toques = [t.strip() for t in args.toques.split(",") if t.strip() in TOQUES]
+    pedidos = [t.strip() for t in args.toques.split(",") if t.strip() in TOQUES]
+    toques = toques_do_dia(pedidos, hoje)
     modo = "APPLY (ENVIA)" if args.apply else "DRY-RUN (nao envia)"
 
     print(f"=== REGUA DE EXPIRACAO — {modo} ===")
     print(f"  data de referencia: {hoje}  |  toques: {', '.join(toques)}")
+    if toques != pedidos:
+        print(f"  aviso de 'venceu' segurado ate {EXPIRADO_VOLTA_EM:%d/%m/%Y}")
 
     db = conectar()
 
